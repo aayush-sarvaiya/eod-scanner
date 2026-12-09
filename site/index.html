@@ -63,7 +63,7 @@ tr:hover td{background:var(--gl)}
 const $=s=>document.querySelector(s), safe=s=>s.replace(/[^A-Za-z0-9_-]/g,'_');
 const F={all:null,tight:s=>s.tight,patti:s=>s.patti,aligned:s=>s.aligned,rsl:s=>s.rs>=80,bo:s=>s.bo,rsima:s=>s.rsi>s.rsi_ma,st2:s=>s.st2>=6};
 const N={all:'All stocks',tight:'Tightness near high',patti:'3 Patti',aligned:'EMAs Aligned',rsl:'RS Leaders',bo:'Breakout stocks',rsima:'RSI > MA',st2:'Stage 2 (6+/7)'};
-const COL=[['#','#'],['wl','Watchlist'],['sym','Ticker'],['c','Price'],['chg','1D%'],['rsi','RSI'],['vx','Vol 1D/9D'],['gap','Gap'],['hi52','52W high'],['e20p','% from 20EMA'],['cross','10>20 days'],['st2','Stage 2'],['rs','RS'],['rsh','RS rank T-30 → T0'],['rsm','RS mom'],['mc','M.Cap Cr']];
+const COL=[['#','#'],['wl','Watchlist'],['sym','Ticker'],['c','Price'],['chg','1D%'],['rsi','RSI'],['vx','Vol 1D/9D'],['gap','Gap'],['hi52','52W high'],['e20p','% from 20EMA'],['cross','10>20 days'],['st2','Stage 2'],['rs','RS'],['rsh','RS rank T-30 → T0'],['bog','BO candle %'],['bov','BO vol x'],['bod','BO days ago'],['rsm','RS mom'],['mc','M.Cap Cr']];
 let D,f='patti',q='',sk='chg',sd=-1,lim=100,view=[],wl={};
 try{wl=JSON.parse(localStorage.getItem('wl')||'{}')}catch(e){}
 const n=(x,d=1)=>x==null?'–':x.toFixed(d), cl=x=>x==null?'':x>0?'up':x<0?'dn':'';
@@ -77,7 +77,7 @@ function render(){
     return `<tr><td>${i+1}</td><td><span class="w">${['A','B','C'].map(l=>`<i data-w="${s.sym}|${l}" class="${w.includes(l)?'on':''}" title="${l}"></i>`).join('')}</span></td>
     <td class="t" data-s="${s.sym}">${s.sym}${s.tight?'<span class="tag">TIGHT</span>':''}${s.patti?'<span class="tag">3P</span>':''}</td>
     <td>${n(s.c)}</td><td class="${cl(s.chg)}">${n(s.chg)}%</td><td>${n(s.rsi,0)}</td><td>${n(s.vx)}x</td><td>${n(s.gap)}%</td><td>${n(s.hi52)}%</td><td>${n(s.e20p)}%</td>
-    <td>${s.cross??'–'}</td><td>${s.st2}/7</td><td>${rc(s.rs)}</td><td>${[s.rs30,s.rs15,s.rs5,s.rs].map(rc).join(' → ')}</td><td>${n(s.rsm)}</td><td>${n(s.mc,0)}</td></tr>`}).join('');
+    <td>${s.cross??'–'}</td><td>${s.st2}/7</td><td>${rc(s.rs)}</td><td>${[s.rs30,s.rs15,s.rs5,s.rs].map(rc).join(' → ')}</td><td>${s.bog==null?'–':n(s.bog)+'%'}</td><td>${s.bov==null?'–':n(s.bov)+'x'}</td><td>${s.bod??'–'}</td><td>${n(s.rsm)}</td><td>${n(s.mc,0)}</td></tr>`}).join('');
   $('#more').style.display=view.length>lim?'':'none';
 }
 fetch('data.json').then(r=>r.json()).then(d=>{D=d;$('#date').textContent='Data as of '+d.date;
@@ -123,6 +123,6 @@ $('#go').onclick=()=>{
   const M=Object.fromEntries(D.stocks.map(s=>[s.sym,s])),miss=sy.filter(x=>!M[x]||!M[x][sc]);
   const extra=D.stocks.filter(s=>s[sc]&&!sy.includes(s.sym)).map(s=>s.sym);
   $('#out').innerHTML=`<b>${sy.length-miss.length}/${sy.length}</b> of your list are in our ${N[sc]} scan.<br>`+
-    miss.map(x=>`✗ <b>${x}</b>: ${M[x]?'fails '+M[x][k].join(', '):'not in our data (ETF, not EQ, or under 200 days of history)'}`).join('<br>')+
+    miss.map(x=>`✗ <b>${x}</b>: ${M[x]?'fails '+M[x][k].join(', ')+` (${M[x].bars} bars, close ${M[x].c}, 250d high ${M[x].h250})`:(D.excluded[x]||'not found in NSE EQ/BE data (wrong symbol?)')}`).join('<br>')+
     `<br><br><b>In ours but not in your list (${extra.length}):</b> ${extra.join(', ')||'none'}`};
 </script></body></html>
