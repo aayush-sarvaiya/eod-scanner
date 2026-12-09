@@ -1,0 +1,33 @@
+name: scan
+on:
+  schedule:
+    - cron: "30 13 * * 1-5"   # ~7:00 PM IST, after NSE publishes Bhavcopy
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pandas numpy requests
+      - uses: actions/cache@v4
+        with:
+          path: data
+          key: hist-${{ github.run_id }}
+          restore-keys: hist-
+      - run: python scanner.py
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: d
+        uses: actions/deploy-pages@v4
