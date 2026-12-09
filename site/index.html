@@ -74,7 +74,7 @@ const $=s=>document.querySelector(s), safe=s=>s.replace(/[^A-Za-z0-9_-]/g,'_');
 {const o=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'aayush-sarvaiya',p=location.pathname.split('/')[1]||'',rp=/^[\w-]+$/.test(p)?p:'eod-scanner';
 $('#run').href=`https://github.com/${o}/${rp}/actions/workflows/scan.yml`}
 const F={all:null,tight:s=>s.tight,patti:s=>s.patti,base:s=>s.base,ipo:s=>s.bars<250,aligned:s=>s.aligned,rsl:s=>s.rs>=80,bo:s=>s.bo,rsima:s=>s.rsi>s.rsi_ma,st2:s=>s.st2>=6};
-const N={all:'All stocks',tight:'Tightness near high',patti:'3 Patti',base:'Base after run-up',aligned:'EMAs Aligned',rsl:'RS Leaders',bo:'Breakout stocks',rsima:'RSI > MA',st2:'Trend template (6+/7)',ipo:'IPO / new listings'};
+const N={all:'All stocks',tight:'Tightness near high',patti:'Pullback after BO',base:'Base after run-up',aligned:'EMAs Aligned',rsl:'RS Leaders',bo:'Breakout stocks',rsima:'RSI > MA',st2:'Trend template (6+/7)',ipo:'IPO / new listings'};
 const COL=[['#','#'],['wl','Watchlist'],['sym','Ticker'],['c','Price'],['chg','1D%'],['rsi','RSI'],['vx','Vol 1D/9D'],['gap','Gap'],['hi52','52W high'],['e20p','% from 20EMA'],['cross','10>20 days'],['st2','Trend x/7'],['ru','Run-up %'],['bdy','Base days'],['bdp','Base depth %'],['pk','From peak %'],['rs','RS'],['rsh','RS rank T-30 → T0'],['bog','BO candle %'],['bov','BO vol x'],['bod','BO days ago'],['rsm','RS mom'],['to','Avg turnover Cr'],['mc','M.Cap Cr']];
 let D,f='patti',q='',sk='chg',sd=-1,lim=100,view=[],wl={},liq=0,wf='',ci=-1,ctk=0;
 try{wl=JSON.parse(localStorage.getItem('wl')||'{}')}catch(e){}
