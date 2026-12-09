@@ -1,9 +1,11 @@
 name: scan
 on:
-  schedule:
-    - cron: "30 11 * * 1-5"   # 5:00 PM IST
-    - cron: "0 13 * * 1-5"    # 6:30 PM IST (backup, in case NSE posts late)
-    - cron: "30 14 * * 1-5"   # 8:00 PM IST (backup)
+  schedule:   # GitHub runs schedules late/skips some, so there are several (IST times; avoids busy :00/:30 slots)
+    - cron: "17 11 * * 1-5"   # 4:47 PM
+    - cron: "47 11 * * 1-5"   # 5:17 PM
+    - cron: "7 12 * * 1-5"    # 5:37 PM
+    - cron: "37 12 * * 1-5"   # 6:07 PM
+    - cron: "7 14 * * 1-5"    # 7:37 PM
   workflow_dispatch:
 permissions:
   contents: read
