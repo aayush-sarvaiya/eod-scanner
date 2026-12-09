@@ -9,11 +9,17 @@ URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{}.cs
 COLS = ["date", "symbol", "open", "high", "low", "close", "prev", "vol"]
 
 
+class Blocked(Exception):
+    pass
+
+
 def fetch_day(d):
     try:
-        r = requests.get(URL.format(d.strftime("%d%m%Y")), headers=UA, timeout=30)
-    except requests.RequestException:
-        return None
+        r = requests.get(URL.format(d.strftime("%d%m%Y")), headers=UA, timeout=15)
+    except requests.RequestException as ex:
+        raise Blocked(str(ex)[:150])
+    if r.status_code in (401, 403, 429):
+        raise Blocked(f"HTTP {r.status_code}")
     if r.status_code != 200 or len(r.content) < 1000:
         return None  # weekend/holiday/not yet published
     df = pd.read_csv(io.StringIO(r.text), skipinitialspace=True)
@@ -31,26 +37,61 @@ def update():
     hist = pd.read_csv(HIST) if os.path.exists(HIST) else pd.DataFrame(columns=COLS)
     today = dt.date.today()
     d = (dt.date.fromisoformat(hist["date"].max()) + dt.timedelta(days=1)) if len(hist) else today - dt.timedelta(days=420)
-    new = []
+    new, fails = [], 0
     while d <= today:
         if d.weekday() < 5:
-            x = fetch_day(d)
+            try:
+                x = fetch_day(d)
+                fails = 0
+            except Blocked as ex:
+                fails += 1
+                print(d, "FAILED:", ex, flush=True)
+                if fails >= 5:
+                    sys.exit("NSE is not reachable from this server (5 failures in a row): " + str(ex))
+                x = None
             if x is not None:
                 new.append(x)
+            print(d, "ok" if x is not None else "no file", flush=True)
             time.sleep(0.4)
         d += dt.timedelta(days=1)
     if new:
         hist = pd.concat([hist] + new)
+    if not len(hist):
+        sys.exit('No data downloaded.')
     hist = hist.drop_duplicates(["date", "symbol"])
     hist = hist[hist["date"] >= (today - dt.timedelta(days=KEEP_DAYS)).isoformat()]
     hist.to_csv(HIST, index=False, compression="gzip")
     return hist
 
 
+EQL = "data/equity_list.csv"
+
+
+def equity_symbols():
+    """NSE equity list; keep ISINs starting INE (shares). ETFs/funds are INF and drop out."""
+    try:
+        r = requests.get("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", headers=UA, timeout=20)
+        if r.status_code == 200 and len(r.content) > 10000:
+            open(EQL, "wb").write(r.content)
+    except requests.RequestException:
+        pass
+    if not os.path.exists(EQL):
+        return None
+    df = pd.read_csv(EQL, skipinitialspace=True)
+    df.columns = df.columns.str.strip()
+    out = set(df.loc[df["ISIN NUMBER"].astype(str).str.startswith("INE"), "SYMBOL"].str.strip())
+    return out if len(out) > 1000 else None
+
+
 def run(h):
     W = lambda c: h.pivot(index="date", columns="symbol", values=c).sort_index()
     C, O, Hi, L, V, P = (W(c) for c in ("close", "open", "high", "low", "vol", "prev"))
     ok = C.notna().sum() >= 200
+    eq = equity_symbols()
+    if eq:
+        ok &= pd.Series(C.columns.isin(eq), index=C.columns)
+    else:
+        print("WARNING: equity list unavailable, ETFs not removed")
     C, O, Hi, L, V, P = (x.loc[:, ok] for x in (C, O, Hi, L, V, P))
     e = {n: C.ewm(span=n, adjust=False).mean() for n in (10, 20, 21, 50, 200)}
     d = C.diff()
@@ -64,21 +105,28 @@ def run(h):
     hi250 = Hi.rolling(250, min_periods=200).max()
     lo250 = L.rolling(250, min_periods=200).min()
 
-    # Scanner 1: tightness near high
-    tight = ((C > e[21]) & (e[21] > e[50]) & (e[50] > e[200]) & (C > hi60 * .96)
-             & (rng < rng.rolling(20).mean() * .65) & (V > 1e5)).iloc[-1]
-    # Scanner 2: 3 Patti replica
+    mc = pd.Series(np.nan, index=C.columns)
+    has_mc = os.path.exists(MCAP)
+    if has_mc:
+        mc = pd.read_csv(MCAP).set_index("symbol")["mcap_cr"].reindex(C.columns)
     spike = pd.DataFrame(False, index=C.index, columns=C.columns)
     for n in range(2, 7):
         spike |= (C.shift(n) > C.shift(n + 1) * 1.05) & (V.shift(n) > v20.shift(n + 1) * 1.8)
-    patti = ((C > e[10]) & (C > e[20]) & (C > e[50]) & (C > e[200]) & (e[10] > e[20])
-             & (C > e[20] * 1.02) & (C < e[20] * 1.18) & (rsi > 52) & (C > hi250 * .72)
-             & (V < v9 * 1.2) & (v50 * C > 2e7) & spike).iloc[-1]
-    mc = pd.Series(np.nan, index=C.columns)
-    if os.path.exists(MCAP):
-        mc = pd.read_csv(MCAP).set_index("symbol")["mcap_cr"].reindex(C.columns)
-        tight &= (mc > 3000)
-        patti &= (mc > 3000)
+    TC = {"close>EMA21": C > e[21], "EMA21>EMA50": e[21] > e[50], "EMA50>EMA200": e[50] > e[200],
+          "close>96% of 60d high": C > hi60 * .96, "range<65% of 20d avg range": rng < rng.rolling(20).mean() * .65,
+          "volume>1 lakh": V > 1e5}
+    PC = {"close>EMA10": C > e[10], "close>EMA20": C > e[20], "close>EMA50": C > e[50], "close>EMA200": C > e[200],
+          "EMA10>EMA20": e[10] > e[20], "close<125% of EMA20": C < e[20] * 1.25, "RSI>52": rsi > 52,
+          "close>72% of 250d high": C > hi250 * .72, "volume<1.2x 9d avg": V < v9 * 1.2,
+          "50d avg turnover>2Cr": v50 * C > 2e7, "5% up day on 1.8x vol, 2-6 days ago": spike}
+    if has_mc:
+        TC["mcap>3000Cr"] = PC["mcap>3000Cr"] = None
+
+    def verdict(CD):
+        last = pd.DataFrame({k: (v.iloc[-1] if v is not None else mc > 3000) for k, v in CD.items()}).fillna(False).astype(bool)
+        return last.all(axis=1), last.apply(lambda r: [k for k in last.columns if not r[k]], axis=1)
+    tight, tf = verdict(TC)
+    patti, pf = verdict(PC)
 
     # Relative strength (IBD-style), rank 1-99 across all stocks
     r = lambda n: C / C.shift(n) - 1
@@ -103,7 +151,7 @@ def run(h):
         "e20p": (l1(C) / l1(e[20]) - 1) * 100, "cross": cross,
         "aligned": ((e[10] > e[20]) & (e[20] > e[50]) & (e[50] > e[200])).iloc[-1],
         "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
-        "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "mc": mc,
+        "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "mc": mc,
     })
     df = df[l1(C).notna()].round(2).reset_index().rename(columns={"symbol": "sym"})
 
