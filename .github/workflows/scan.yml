@@ -1,7 +1,9 @@
 name: scan
 on:
   schedule:
-    - cron: "30 13 * * 1-5"   # ~7:00 PM IST, after NSE publishes Bhavcopy
+    - cron: "30 11 * * 1-5"   # 5:00 PM IST
+    - cron: "0 13 * * 1-5"    # 6:30 PM IST (backup, in case NSE posts late)
+    - cron: "30 14 * * 1-5"   # 8:00 PM IST (backup)
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,9 +15,6 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.d.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,5 +28,12 @@ jobs:
       - run: python scanner.py
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
       - id: d
         uses: actions/deploy-pages@v4
