@@ -47,7 +47,8 @@ tr:hover td{background:var(--gl)}
 <main>
 <div id="health"></div>
 <div id="chips"></div>
-<div class="bar"><span id="cnt"></span><button class="cp" id="copy">Copy tickers</button></div>
+<div class="bar"><span id="cnt"></span><span><button class="cp" id="cmp">Compare list</button> <button class="cp" id="copy">Copy tickers</button></span></div>
+<div id="cb" style="display:none;margin-bottom:10px"><textarea id="ta" rows="3" style="width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px" placeholder="Paste tickers from screeningmantis / Chartink, e.g. NSE:ABC,NSE:XYZ"></textarea><button class="cp" id="go">Check against selected scanner</button><div id="out" class="note"></div></div>
 <div class="wrap"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
 <div class="bar"><button class="cp" id="more">Show more stocks</button></div>
 <div class="note" id="note">Data is for informational purposes only, not investment advice.</div>
@@ -115,4 +116,13 @@ $('#ctl').onclick=e=>{if(e.target.dataset.n){document.querySelectorAll('#ctl .ch
   if(e.target.dataset.e)ems[e.target.dataset.e].applyOptions({visible:e.target.checked})};
 $('#mx').onclick=()=>$('#m').classList.remove('on');
 document.onkeydown=e=>{if(e.key==='Escape')$('#m').classList.remove('on')};
+$('#cmp').onclick=()=>{const b=$('#cb');b.style.display=b.style.display==='none'?'block':'none'};
+$('#go').onclick=()=>{
+  const sc=f==='tight'?'tight':'patti',k=sc==='tight'?'tf':'pf';
+  const sy=[...new Set($('#ta').value.toUpperCase().split(/[\s,]+/).map(x=>x.replace('NSE:','')).filter(Boolean))];
+  const M=Object.fromEntries(D.stocks.map(s=>[s.sym,s])),miss=sy.filter(x=>!M[x]||!M[x][sc]);
+  const extra=D.stocks.filter(s=>s[sc]&&!sy.includes(s.sym)).map(s=>s.sym);
+  $('#out').innerHTML=`<b>${sy.length-miss.length}/${sy.length}</b> of your list are in our ${N[sc]} scan.<br>`+
+    miss.map(x=>`✗ <b>${x}</b>: ${M[x]?'fails '+M[x][k].join(', '):'not in our data (ETF, not EQ, or under 200 days of history)'}`).join('<br>')+
+    `<br><br><b>In ours but not in your list (${extra.length}):</b> ${extra.join(', ')||'none'}`};
 </script></body></html>
