@@ -4,6 +4,8 @@ import numpy as np, pandas as pd, requests
 
 HIST, MCAP, OUT = "data/history2.csv.gz", "mcap.csv", "site"   # mcap.csv: symbol,mcap_cr (optional)
 KEEP_DAYS = 430
+# Scanner 3 (base after run-up) settings
+BASE = dict(runup=.50, depth=.35, min_days=15, max_days=120, near=.10, tight=.80)
 UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/"}
 URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{}.csv"
 COLS = ["date", "symbol", "open", "high", "low", "close", "prev", "vol"]
@@ -87,15 +89,15 @@ def run(h):
     W = lambda c: h.pivot(index="date", columns="symbol", values=c).sort_index()
     C, O, Hi, L, V, P = (W(c) for c in ("close", "open", "high", "low", "vol", "prev"))
     nb = C.notna().sum()
-    ok = nb >= 60
+    ok = nb >= 25  # recent IPOs included from ~5 weeks after listing
     eq = equity_symbols()
     if eq:
         ok &= pd.Series(C.columns.isin(eq), index=C.columns)
     else:
         print("WARNING: equity list unavailable, ETFs not removed")
-    excl = {x: "under 60 days of history (recent listing?)" for x in ok.index[nb < 60]}
+    excl = {x: "under 25 days of history (very recent listing)" for x in ok.index[nb < 60]}
     if eq:
-        excl.update({x: "not a regular share in NSE's equity list (ETF/fund, or list out of date)" for x in ok.index if x not in eq and nb[x] >= 60})
+        excl.update({x: "not a regular share in NSE's equity list (ETF/fund, or list out of date)" for x in ok.index if x not in eq and nb[x] >= 25})
     C, O, Hi, L, V, P = (x.loc[:, ok] for x in (C, O, Hi, L, V, P))
     # back-adjust for splits/bonus/demergers: NSE's PREV_CLOSE is adjusted on the ex-date
     f = P / C.shift(1)
@@ -103,17 +105,18 @@ def run(h):
     m = f.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1)
     O, Hi, L, C, P = (x * m for x in (O, Hi, L, C, P))
     V = V / m
+    young = nb.reindex(C.columns) < 200  # IPO / recent listing: 200-day rules are waived
     e = {n: C.ewm(span=n, adjust=False).mean() for n in (10, 20, 21, 50, 200)}
     d = C.diff()
     up = d.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
     dn = (-d.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rsi = 100 - 100 / (1 + up / dn.replace(0, np.nan))
     rsima = rsi.rolling(14).mean()
-    v9, v20, v50 = (V.rolling(n, min_periods=int(n * .7)).mean() for n in (9, 20, 50))
+    v9, v20, v50 = (V.rolling(n, min_periods=mp).mean() for n, mp in ((9, 6), (20, 14), (50, 20)))
     rng = Hi - L
-    hi60 = Hi.rolling(60, min_periods=40).max().shift(1)
-    hi250 = Hi.rolling(250, min_periods=50).max()
-    lo250 = L.rolling(250, min_periods=50).min()
+    hi60 = Hi.rolling(60, min_periods=20).max().shift(1)
+    hi250 = Hi.rolling(250, min_periods=20).max()
+    lo250 = L.rolling(250, min_periods=20).min()
 
     mc = pd.Series(np.nan, index=C.columns)
     has_mc = os.path.exists(MCAP)
@@ -122,10 +125,10 @@ def run(h):
     spike = pd.DataFrame(False, index=C.index, columns=C.columns)
     for n in range(2, 7):
         spike |= (C.shift(n) > C.shift(n + 1) * 1.05) & (V.shift(n) > v20.shift(n + 1) * 1.8)
-    TC = {"close>EMA21": C > e[21], "EMA21>EMA50": e[21] > e[50], "EMA50>EMA200": e[50] > e[200],
+    TC = {"close>EMA21": C > e[21], "EMA21>EMA50": e[21] > e[50], "EMA50>EMA200": (e[50] > e[200]) | young,
           "close>96% of 60d high": C > hi60 * .96, "range<65% of 20d avg range": rng < rng.rolling(20, min_periods=14).mean() * .65,
           "volume>1 lakh": V > 1e5}
-    PC = {"close>EMA10": C > e[10], "close>EMA20": C > e[20], "close>EMA50": C > e[50], "close>EMA200": C > e[200],
+    PC = {"close>EMA10": C > e[10], "close>EMA20": C > e[20], "close>EMA50": C > e[50], "close>EMA200": (C > e[200]) | young,
           "EMA10>EMA20": e[10] > e[20], "close<125% of EMA20": C < e[20] * 1.25, "RSI>52": rsi > 52,
           "close>72% of 250d high": C > hi250 * .72, "volume<1.2x 9d avg": V < v9 * 1.2,
           "50d avg turnover>2Cr": v50 * C > 2e7, "5% up day on 1.8x vol, 2-6 days ago": spike}
@@ -133,10 +136,37 @@ def run(h):
         TC["mcap>3000Cr"] = PC["mcap>3000Cr"] = None
 
     def verdict(CD):
-        last = pd.DataFrame({k: (v.iloc[-1] if v is not None else mc > 3000) for k, v in CD.items()}).fillna(False).astype(bool)
+        last = pd.DataFrame({k: (mc > 3000 if v is None else v.iloc[-1] if isinstance(v, pd.DataFrame) else v) for k, v in CD.items()}).fillna(False).astype(bool)
         return last.all(axis=1), last.apply(lambda r: [k for k in last.columns if not r[k]], axis=1)
     tight, tf = verdict(TC)
     patti, pf = verdict(PC)
+
+    # Scanner 3: base after a big run-up (works for IPOs: no 200-day rules)
+    B = BASE
+    W = 180
+    Hw, Lw = Hi.iloc[-W:].to_numpy(float), L.iloc[-W:].to_numpy(float)
+    with np.errstate(all="ignore"):
+        cm = np.fmin.accumulate(np.where(np.isnan(Lw), np.inf, Lw), axis=0)   # running low
+        ratio = np.where(np.isnan(Hw) | np.isinf(cm), 0, Hw / cm)              # high vs lowest low before it
+        pk = ratio.argmax(axis=0)
+        cols = np.arange(Hw.shape[1])
+        Hpk = Hw[pk, cols]
+        after = np.arange(Hw.shape[0])[:, None] > pk[None, :]
+        blow = np.where(after, np.where(np.isnan(Lw), np.inf, Lw), np.inf).min(axis=0)
+        depth = pd.Series(np.where(np.isinf(blow), np.nan, (Hpk - blow) / Hpk), index=C.columns)
+    runup = pd.Series(ratio.max(axis=0) - 1, index=C.columns)
+    dsp = pd.Series(Hw.shape[0] - 1 - pk, index=C.columns)
+    Hpk = pd.Series(Hpk, index=C.columns)
+    r10 = rng.rolling(10, min_periods=8).mean().iloc[-1]
+    r30 = rng.rolling(30, min_periods=20).mean().iloc[-1]
+    QC = {f"prior run-up>={B['runup']:.0%}": runup >= B["runup"],
+          f"peak {B['min_days']}-{B['max_days']} days ago": (dsp >= B["min_days"]) & (dsp <= B["max_days"]),
+          f"base depth<={B['depth']:.0%}": depth <= B["depth"],
+          f"close within {B['near']:.0%} of peak": C.iloc[-1] >= (1 - B["near"]) * Hpk,
+          f"10d range<={B['tight']:.0%} of 30d avg": r10 <= B["tight"] * r30,
+          "close>EMA50": (C > e[50]).iloc[-1], "EMA21>EMA50": (e[21] > e[50]).iloc[-1],
+          "volume>1 lakh": (V > 1e5).iloc[-1]}
+    base, bf = verdict(QC)
 
     # Relative strength (IBD-style), rank 1-99 across all stocks
     r = lambda n: C / C.shift(n) - 1
@@ -148,6 +178,7 @@ def run(h):
     s50, s150, s200 = (C.rolling(n).mean() for n in (50, 150, 200))
     st2 = sum(x.iloc[-1].astype(int) for x in (C > s150, C > s200, s150 > s200, s200 > s200.shift(21),
                                                 s50 > s150, C >= lo250 * 1.3, C >= hi250 * .75))
+    st2 = st2.where(~young)
     brk = ((C > Hi.rolling(20).max().shift(1)) & (V > v20 * 1.5)).astype(float)
     bo = brk.rolling(5).max().iloc[-1] == 1
     s = (e[10] > e[20]).astype(int)
@@ -167,7 +198,8 @@ def run(h):
         "e20p": (l1(C) / l1(e[20]) - 1) * 100, "cross": cross,
         "aligned": ((e[10] > e[20]) & (e[20] > e[50]) & (e[50] > e[200])).iloc[-1],
         "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
-        "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "mc": mc,
+        "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "base": base, "bf": bf, "ru": runup * 100, "bdy": dsp, "bdp": depth * 100,
+        "pk": (l1(C) / Hpk - 1) * 100, "mc": mc,
         "to": l1(v50 * C) / 1e7, "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
     })
     df = df[l1(C).notna()].round(2).reset_index().rename(columns={"symbol": "sym"})
