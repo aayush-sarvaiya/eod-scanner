@@ -27,7 +27,7 @@ button.cp{border:1px solid var(--bd);background:#fff;border-radius:16px;padding:
 table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap}
 th{position:sticky;top:0;background:var(--g);color:#fff;padding:9px 10px;cursor:pointer;text-align:right;z-index:2;font-weight:600}
 td{padding:8px 10px;text-align:right;border-bottom:1px solid #eef2ef}
-th:nth-child(-n+3),td:nth-child(-n+3){text-align:left}
+th:nth-child(-n+4),td:nth-child(-n+4){text-align:left}
 td.t{position:sticky;left:0;background:#fff;font-weight:700;cursor:pointer;z-index:1}
 th.t{left:0;z-index:3}
 tr:hover td{background:var(--gl)}
@@ -49,61 +49,94 @@ a.cp{border:1px solid var(--bd);background:#fff;border-radius:16px;padding:5px 1
 select{padding:6px 8px;border:1px solid var(--bd);border-radius:8px;background:#fff;font:inherit;color:var(--tx)}
 #nav{display:flex;gap:10px;align-items:center;justify-content:center;padding:8px 14px;border-top:1px solid var(--bd)}
 #nav button{flex:1;max-width:220px;padding:12px;font-size:16px}#pos{min-width:70px;text-align:center;color:var(--mu)}
+#vt{display:flex;gap:6px;margin:0 0 10px}.sp{display:block;width:100%;height:24px;margin-top:4px}
+#rv{height:120px;border-top:1px solid var(--bd)}#sv tbody tr{cursor:pointer}#sv th:first-child,#sv td:first-child{text-align:left}
 </style></head>
 <body>
 <header><h1>EOD <b>Scanner</b></h1><input id="q" type="search" placeholder="Search symbol"><span id="date"></span><a class="cp" id="run" target="_blank" rel="noopener">Run scan</a></header>
 <main>
 <div id="health"></div>
+<div id="vt"><button class="chip on" data-v="s">Stocks</button><button class="chip" data-v="c">Sectors</button></div>
+<div id="stv">
 <div id="chips"></div>
 <div class="sel"><label>Min avg turnover <select id="liq"><option value="0">Any</option><option value="2">2 Cr</option><option value="5">5 Cr</option><option value="10">10 Cr</option><option value="25">25 Cr</option><option value="50">50 Cr</option></select></label>
-<label>Watchlist <select id="wsel"><option value="">All stocks</option><option>A</option><option>B</option><option>C</option></select></label></div>
+<label>Watchlist <select id="wsel"><option value="">All stocks</option><option>A</option><option>B</option><option>C</option></select></label>
+<label id="sl">Sector <select id="sec"><option value="">All</option></select></label><label id="gl">Group <select id="grp"><option value="">All</option></select></label></div>
 <div class="bar"><span id="cnt"></span><span><button class="cp" id="cmp">Compare list</button> <button class="cp" id="csv">Copy data</button> <button class="cp" id="copy">Copy tickers</button></span></div>
 <div id="cb" style="display:none;margin-bottom:10px"><textarea id="ta" rows="3" style="width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px" placeholder="Paste tickers from screeningmantis / Chartink, e.g. NSE:ABC,NSE:XYZ"></textarea><button class="cp" id="go">Check against selected scanner</button><div id="out" class="note"></div></div>
 <div class="wrap"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
 <div class="bar"><button class="cp" id="more">Show more stocks</button></div>
+</div>
+<div id="sv" style="display:none"><div class="sel"><label>Group by <select id="gb"><option value="sec">Sector</option><option value="grp">Index group (PSU Bank, IT...)</option></select></label><span>Click a row to see its stocks. Uses the turnover filter above.</span></div>
+<div class="wrap"><table><thead id="sth"></thead><tbody id="stb"></tbody></table></div></div>
 <div class="note" id="note">Data is for informational purposes only, not investment advice.</div>
 </main>
 <div id="m"><div id="mh"><h2 id="mt"></h2><span id="mi"></span><span class="w" id="mw"></span><a class="cp" id="tv" target="_blank" rel="noopener">TradingView</a><a class="cp" id="dh" href="https://charts.dhan.co" target="_blank" rel="noopener">Dhan</a><button class="x" id="mx" aria-label="Close">×</button></div>
-<div id="ctl"><button class="chip" data-n="63">3M</button><button class="chip on" data-n="126">6M</button><button class="chip" data-n="252">12M</button>
+<div id="ctl"><button class="chip on" data-tf="D">D</button><button class="chip" data-tf="W">W</button><button class="chip" data-n="63">3M</button><button class="chip on" data-n="126">6M</button><button class="chip" data-n="252">12M</button>
 <label><input type="checkbox" data-e="10" checked> <span class="up">10</span></label><label><input type="checkbox" data-e="20" checked> <span style="color:#e08a1e">20</span></label>
-<label><input type="checkbox" data-e="50" checked> <span style="color:#2f6fde">50</span></label><label><input type="checkbox" data-e="200" checked> <span style="color:#8a4fd1">200</span></label></div>
-<div id="cv"></div><div id="nav"><button class="cp" id="pv">◀ Prev</button><span id="pos"></span><button class="cp" id="nx">Next ▶</button></div></div>
+<label><input type="checkbox" data-e="50" checked> <span style="color:#2f6fde">50</span></label><label><input type="checkbox" data-e="200" checked> <span style="color:#8a4fd1">200</span></label><span style="color:var(--mu);font-size:12px">Markers: first day of a scan hit — T tight · P 3 Patti · B base</span></div>
+<div id="cv"></div><div id="rv"></div><div id="nav"><button class="cp" id="pv">◀ Prev</button><span id="pos"></span><button class="cp" id="nx">Next ▶</button></div></div>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script>
 const $=s=>document.querySelector(s), safe=s=>s.replace(/[^A-Za-z0-9_-]/g,'_');
 {const o=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'aayush-sarvaiya',p=location.pathname.split('/')[1]||'',rp=/^[\w-]+$/.test(p)?p:'eod-scanner';
 $('#run').href=`https://github.com/${o}/${rp}/actions/workflows/scan.yml`}
 const F={all:null,tight:s=>s.tight,patti:s=>s.patti,base:s=>s.base,ipo:s=>s.bars<250,aligned:s=>s.aligned,rsl:s=>s.rs>=80,bo:s=>s.bo,rsima:s=>s.rsi>s.rsi_ma,st2:s=>s.st2>=6};
-const N={all:'All stocks',tight:'Tightness near high',patti:'Pullback after BO',base:'Base after run-up',aligned:'EMAs Aligned',rsl:'RS Leaders',bo:'Breakout stocks',rsima:'RSI > MA',st2:'Trend template (6+/7)',ipo:'IPO / new listings'};
-const COL=[['#','#'],['wl','Watchlist'],['sym','Ticker'],['c','Price'],['chg','1D%'],['rsi','RSI'],['vx','Vol 1D/9D'],['gap','Gap'],['hi52','52W high'],['e20p','% from 20EMA'],['cross','10>20 days'],['st2','Trend x/7'],['ru','Run-up %'],['bdy','Base days'],['bdp','Base depth %'],['pk','From peak %'],['rs','RS'],['rsh','RS rank T-30 → T0'],['bog','BO candle %'],['bov','BO vol x'],['bod','BO days ago'],['rsm','RS mom'],['to','Avg turnover Cr'],['mc','M.Cap Cr']];
+const N={all:'All stocks',tight:'Tightness near high',patti:'3 Patti',base:'Base after run-up',aligned:'EMAs Aligned',rsl:'RS Leaders',bo:'Breakout stocks',rsima:'RSI > MA',st2:'Trend template (6+/7)',ipo:'IPO / new listings'};
+const COL=[['#','#'],['wl','Watchlist'],['sym','Ticker'],['sec','Sector'],['c','Price'],['chg','1D%'],['rsi','RSI'],['vx','Vol 1D/9D'],['gap','Gap'],['hi52','52W high'],['e20p','% from 20EMA'],['cross','10>20 days'],['st2','Trend x/7'],['ru','Run-up %'],['bdy','Base days'],['bdp','Base depth %'],['pk','From peak %'],['rs','RS'],['rsh','RS rank T-30 → T0'],['bog','BO candle %'],['bov','BO vol x'],['bod','BO days ago'],['rsm','RS mom'],['to','Avg turnover Cr'],['mc','M.Cap Cr']];
 let D,f='patti',q='',sk='chg',sd=-1,lim=100,view=[],wl={},liq=0,wf='',ci=-1,ctk=0;
 try{wl=JSON.parse(localStorage.getItem('wl')||'{}')}catch(e){}
 try{const p=JSON.parse(localStorage.getItem('prefs')||'{}');if(p.f&&N[p.f])f=p.f;liq=p.liq||0}catch(e){}
+const spark=h=>{if(!h||h.length<2)return'';const lo=Math.min(...h),hi=Math.max(...h),r=(hi-lo)||1;
+  const p=h.map((v,i)=>`${(i/(h.length-1)*100).toFixed(1)},${(22-(v-lo)/r*20).toFixed(1)}`).join(' ');
+  return `<svg class="sp" viewBox="0 0 100 24" preserveAspectRatio="none"><title>${h.length}-day range ${lo}% to ${hi}%</title><polyline points="${p}" fill="none" stroke="${h[h.length-1]>=h[0]?'#0d6b4d':'#c0392b'}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`};
 const pc=x=>x==null?'–':x.toFixed(0)+'%';
 const sp=()=>{try{localStorage.setItem('prefs',JSON.stringify({f,liq}))}catch(e){}};
 const tw=w=>{const[y,l]=w.split('|');let v=wl[y]||'';v=v.includes(l)?v.replace(l,''):v+l;wl[y]=v;try{localStorage.setItem('wl',JSON.stringify(wl))}catch(x){}};
 const n=(x,d=1)=>x==null?'–':x.toFixed(d), cl=x=>x==null?'':x>0?'up':x<0?'dn':'';
 const rc=x=>x==null?'':`<span class="r ${x>=80?'h':x<50?'l':'m'}">${x}</span>`;
 function render(){
-  view=D.stocks.filter(s=>(!F[f]||F[f](s))&&(!q||s.sym.includes(q))&&(!liq||(s.to??0)>=liq)&&(!wf||(wl[s.sym]||'').includes(wf)));
-  view.sort((a,b)=>{const x=a[sk]??-1e9,y=b[sk]??-1e9;return sk==='sym'?sd*-x.localeCompare(y):sd*(x-y)});
+  view=D.stocks.filter(s=>(!F[f]||F[f](s))&&(!q||s.sym.includes(q))&&(!liq||(s.to??0)>=liq)&&(!wf||(wl[s.sym]||'').includes(wf))&&(!$('#sec').value||s.sec===$('#sec').value)&&(!$('#grp').value||(s.grp||[]).includes($('#grp').value)));
+  view.sort((a,b)=>{const x=a[sk]??-1e9,y=b[sk]??-1e9;return (typeof x==='string'||typeof y==='string')?sd*-String(x).localeCompare(String(y)):sd*(x-y)});
   $('#cnt').textContent=`${D.date} · ${view.length} stocks match`;
   $('#th').innerHTML='<tr>'+COL.map(([k,l])=>`<th data-k="${k}" class="${k==='sym'?'t':''}">${l}${k===sk?(sd<0?' ↓':' ↑'):''}</th>`).join('')+'</tr>';
   $('#tb').innerHTML=view.slice(0,lim).map((s,i)=>{const w=wl[s.sym]||'';
     return `<tr><td>${i+1}</td><td><span class="w">${['A','B','C'].map(l=>`<i data-w="${s.sym}|${l}" class="${w.includes(l)?'on':''}" title="${l}"></i>`).join('')}</span></td>
     <td class="t" data-s="${s.sym}">${s.sym}${s.tight?'<span class="tag">TIGHT</span>':''}${s.patti?'<span class="tag">3P</span>':''}${s.base?'<span class="tag">BASE</span>':''}${s.bars<250?'<span class="tag" style="background:#6b4fd1">IPO</span>':''}</td>
-    <td>${n(s.c)}</td><td class="${cl(s.chg)}">${n(s.chg)}%</td><td>${n(s.rsi,0)}</td><td>${n(s.vx)}x</td><td>${n(s.gap)}%</td><td>${n(s.hi52)}%</td><td>${n(s.e20p)}%</td>
+    <td>${s.sec??'–'}</td><td>${n(s.c)}</td><td class="${cl(s.chg)}">${n(s.chg)}%</td><td>${n(s.rsi,0)}</td><td>${n(s.vx)}x</td><td>${n(s.gap)}%</td><td>${n(s.hi52)}%</td><td>${n(s.e20p)}%</td>
     <td>${s.cross??'–'}</td><td>${s.st2==null?'–':s.st2+'/7'}</td><td>${pc(s.ru)}</td><td>${s.bdy??'–'}</td><td>${pc(s.bdp)}</td><td>${s.pk==null?'–':n(s.pk)+'%'}</td><td>${rc(s.rs)}</td><td>${[s.rs30,s.rs15,s.rs5,s.rs].map(rc).join(' → ')}</td><td>${s.bog==null?'–':n(s.bog)+'%'}</td><td>${s.bov==null?'–':n(s.bov)+'x'}</td><td>${s.bod??'–'}</td><td>${n(s.rsm)}</td><td>${n(s.to,1)}</td><td>${n(s.mc,0)}</td></tr>`}).join('');
   $('#more').style.display=view.length>lim?'':'none';
 }
 fetch('data.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{D=d;$('#date').textContent='Data as of '+d.date+(d.built?' · updated '+new Date(d.built).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'');
-  $('#health').innerHTML=d.health.map(h=>`<div><small>${h.k}</small><b>${h.k.startsWith('Adv')&&h.v>0?'+':''}${h.v}%</b> <small class="${cl(h.d)}" style="display:inline">${h.d>0?'▲':'▼'} ${Math.abs(h.d)} pts</small></div>`).join('');
+  $('#health').innerHTML=d.health.map(h=>`<div><small>${h.k}</small><b>${h.k.startsWith('Adv')&&h.v>0?'+':''}${h.v}%</b> <small class="${cl(h.d)}" style="display:inline">${h.d>0?'▲':'▼'} ${Math.abs(h.d)} pts</small>${spark(h.h)}</div>`).join('');
   $('#chips').innerHTML=Object.keys(N).map(k=>`<button class="chip ${k===f?'on':''}" data-f="${k}">${N[k]}</button>`).join('');
   if(!d.mcap)$('#note').textContent+=' Market-cap filter is off: add mcap.csv (symbol,mcap_cr) to enable it.';
-  $('#liq').value=liq;render()});
+  $('#liq').value=liq;fillSel();render()});
 $('#chips').onclick=e=>{const k=e.target.dataset.f;if(!k)return;f=k;sp();lim=100;document.querySelectorAll('#chips .chip').forEach(c=>c.classList.toggle('on',c.dataset.f===k));render()};
 $('#liq').onchange=e=>{liq=+e.target.value;sp();lim=100;render()};
 $('#wsel').onchange=e=>{wf=e.target.value;lim=100;render()};
+function fillSel(){const S=[...new Set(D.stocks.map(s=>s.sec).filter(Boolean))].sort(),G=[...new Set(D.stocks.flatMap(s=>s.grp||[]))].sort();
+  S.forEach(x=>$('#sec').add(new Option(x,x)));G.forEach(x=>$('#grp').add(new Option(x,x)));
+  if(!S.length)$('#sl').style.display='none';if(!G.length)$('#gl').style.display='none';
+  if(!S.length&&!G.length)$('#note').textContent+=' Sector data did not load (NSE list download failed): add sectors.csv (symbol,sector,group) to the repo to enable it.'}
+$('#sec').onchange=$('#grp').onchange=()=>{lim=100;render()};
+let ssk='r1m',ssd=-1;
+function renderSec(){const gb=$('#gb').value,G={};
+  D.stocks.filter(s=>!liq||(s.to??0)>=liq).forEach(s=>{(gb==='sec'?[s.sec||'Unclassified']:(s.grp||[])).forEach(k=>(G[k]=G[k]||[]).push(s))});
+  const av=(a,f)=>{const v=a.map(f).filter(x=>x!=null);return v.length?v.reduce((p,c)=>p+c,0)/v.length:null},
+    pt=(a,f)=>{const v=a.map(f).filter(x=>x!=null);return v.length?100*v.filter(Boolean).length/v.length:null};
+  const R=Object.entries(G).map(([k,a])=>({k,n:a.length,chg:av(a,s=>s.chg),r1m:av(a,s=>s.r1m),rs:av(a,s=>s.rs),a50:pt(a,s=>s.a50),a200:pt(a,s=>s.a200),
+    nh:a.filter(s=>s.hi52!=null&&s.hi52>-5).length,t:a.filter(s=>s.tight).length,p:a.filter(s=>s.patti).length,b:a.filter(s=>s.base).length}));
+  R.sort((a,b)=>ssk==='k'?-ssd*a.k.localeCompare(b.k):ssd*((a[ssk]??-1e9)-(b[ssk]??-1e9)));
+  const H=[['k',gb==='sec'?'Sector':'Group'],['n','Stocks'],['chg','Avg 1D%'],['r1m','Avg 1M%'],['rs','Avg RS'],['a50','% > 50 EMA'],['a200','% > 200 EMA'],['nh','Near 52W high'],['t','Tight'],['p','3 Patti'],['b','Base']];
+  $('#sth').innerHTML='<tr>'+H.map(([k,l])=>`<th data-k="${k}">${l}${k===ssk?(ssd<0?' ↓':' ↑'):''}</th>`).join('')+'</tr>';
+  $('#stb').innerHTML=R.map(r=>`<tr data-k="${r.k.replace(/"/g,'&quot;')}"><td><b>${r.k}</b></td><td>${r.n}</td><td class="${cl(r.chg)}">${n(r.chg)}%</td><td class="${cl(r.r1m)}">${n(r.r1m)}%</td><td>${n(r.rs,0)}</td><td>${n(r.a50,0)}%</td><td>${n(r.a200,0)}%</td><td>${r.nh}</td><td>${r.t}</td><td>${r.p}</td><td>${r.b}</td></tr>`).join('')}
+$('#vt').onclick=e=>{const v=e.target.dataset.v;if(!v)return;document.querySelectorAll('#vt .chip').forEach(c=>c.classList.toggle('on',c.dataset.v===v));
+  $('#stv').style.display=v==='s'?'':'none';$('#sv').style.display=v==='c'?'':'none';v==='c'?renderSec():render()};
+$('#gb').onchange=renderSec;
+$('#sth').onclick=e=>{const k=e.target.dataset.k;if(!k)return;ssd=(k===ssk)?-ssd:-1;ssk=k;renderSec()};
+$('#stb').onclick=e=>{const k=e.target.closest('tr')?.dataset.k;if(!k)return;$('#sec').value='';$('#grp').value='';
+  if(k!=='Unclassified')($('#gb').value==='sec'?$('#sec'):$('#grp')).value=k;$('#vt .chip[data-v=s]').click()};
 $('#q').oninput=e=>{q=e.target.value.toUpperCase().trim();lim=100;render()};
 $('#more').onclick=()=>{lim+=100;render()};
 $('#th').onclick=e=>{const k=e.target.dataset.k;if(!k||['#','wl','rsh'].includes(k))return;sd=(k===sk)?-sd:-1;sk=k;render()};
@@ -111,28 +144,48 @@ $('#copy').onclick=e=>{navigator.clipboard.writeText(view.map(s=>'NSE:'+s.sym).j
 $('#tb').onclick=e=>{const w=e.target.dataset.w,s=e.target.closest('[data-s]')?.dataset.s;
   if(w){tw(w);e.target.classList.toggle('on')}
   else if(s)openChart(s)};
-let ch,cs,ems={},raw=[];
+let ch,rch,cs,ems={},raw=[],mk={},tf='D',rn=126,nbar=0,wmap={},sync=0;
 const ema=(a,p)=>{const k=2/(p+1);let v=null;return a.map(x=>v=(v==null?x:x*k+v*(1-k)))};
-async function openChart(sym){
-  const s=D.stocks.find(x=>x.sym===sym);$('#m').classList.add('on');$('#mt').textContent=sym;ci=view.findIndex(x=>x.sym===sym);$('#pos').textContent=ci<0?'':`${ci+1} / ${view.length}`;mw();const tk=++ctk;
-  $('#mi').textContent=`₹${n(s.c)} ${n(s.chg)}% · RS ${n(s.rs,0)} · Trend ${s.st2??'–'}/7`;$('#tv').href='https://in.tradingview.com/chart/?symbol=NSE:'+encodeURIComponent(sym);
-  if(ch){ch.remove();ch=null}
-  const rw=await fetch('charts/'+safe(sym)+'.json').then(r=>r.json());if(tk!==ctk)return;raw=rw;
-  ch=LightweightCharts.createChart($('#cv'),{autoSize:true,crosshair:{mode:LightweightCharts.CrosshairMode.Normal},layout:{textColor:'#17211c'},grid:{vertLines:{color:'#eef2ef'},horzLines:{color:'#eef2ef'}},rightPriceScale:{scaleMargins:{top:.05,bottom:.25}}});
+const wk=d=>{const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()-(t.getUTCDay()+6)%7);return t.toISOString().slice(0,10)};
+const weekly=a=>{const g={},o=[];wmap={};a.forEach(r=>{const k=wk(r[0]);let x=g[k];if(!x){x=g[k]=[...r];o.push(x)}else{x[0]=r[0];x[2]=Math.max(x[2],r[2]);x[3]=Math.min(x[3],r[3]);x[4]=r[4];x[5]+=r[5]}});a.forEach(r=>wmap[r[0]]=g[wk(r[0])][0]);return o};
+const rsiA=c=>{const o=[null];let g=0,l=0;for(let i=1;i<c.length;i++){const d=c[i]-c[i-1],u=Math.max(d,0),w=Math.max(-d,0);
+  if(i<=14){g+=u;l+=w;if(i===14){g/=14;l/=14;o.push(100-100/(1+g/(l||1e-9)))}else o.push(null)}else{g=(g*13+u)/14;l=(l*13+w)/14;o.push(100-100/(1+g/(l||1e-9)))}}return o};
+const range=n=>{rn=n;if(!ch)return;const k=tf==='W'?Math.round(n/5):n;ch.timeScale().setVisibleLogicalRange({from:nbar-k,to:nbar+2})};
+function draw(){
+  const a=tf==='W'?weekly(raw):raw;nbar=a.length;
+  if(ch){ch.remove();ch=null}if(rch){rch.remove();rch=null}
+  const o={autoSize:true,layout:{textColor:'#17211c'},grid:{vertLines:{color:'#eef2ef'},horzLines:{color:'#eef2ef'}},crosshair:{mode:LightweightCharts.CrosshairMode.Normal}};
+  ch=LightweightCharts.createChart($('#cv'),{...o,rightPriceScale:{scaleMargins:{top:.05,bottom:.25}}});
   cs=ch.addCandlestickSeries({upColor:'#26a17b',downColor:'#e05260',borderVisible:false,wickUpColor:'#26a17b',wickDownColor:'#e05260'});
-  cs.setData(raw.map(r=>({time:r[0],open:r[1],high:r[2],low:r[3],close:r[4]})));
+  cs.setData(a.map(r=>({time:r[0],open:r[1],high:r[2],low:r[3],close:r[4]})));
+  const mm=[];[['T','#1f9d55'],['P','#2f6fde'],['B','#8a4fd1']].forEach(([k,c])=>(mk[k]||[]).forEach(d=>{const t=tf==='W'?wmap[wk(d)]:d;if(t)mm.push({time:t,position:'belowBar',color:c,shape:'arrowUp',text:k})}));
+  cs.setMarkers(mm.sort((x,y)=>x.time<y.time?-1:x.time>y.time?1:0));
   const vs=ch.addHistogramSeries({priceFormat:{type:'volume'},priceScaleId:'v'});ch.priceScale('v').applyOptions({scaleMargins:{top:.8,bottom:0}});
-  vs.setData(raw.map(r=>({time:r[0],value:r[5],color:r[4]>=r[1]?'#26a17b88':'#e0526488'})));
+  vs.setData(a.map(r=>({time:r[0],value:r[5],color:r[4]>=r[1]?'#26a17b88':'#e0526488'})));
   const cols={10:'#26a17b',20:'#e08a1e',50:'#2f6fde',200:'#8a4fd1'};ems={};
   for(const p in cols){const l=ch.addLineSeries({color:cols[p],lineWidth:1,lastValueVisible:false,priceLineVisible:false});
-    const v=ema(raw.map(r=>r[4]),+p);l.setData(raw.map((r,i)=>({time:r[0],value:v[i]})));ems[p]=l}
+    const v=ema(a.map(r=>r[4]),+p);l.setData(a.map((r,i)=>({time:r[0],value:v[i]})));ems[p]=l}
   document.querySelectorAll('[data-e]').forEach(c=>ems[c.dataset.e].applyOptions({visible:c.checked}));
-  [1,-1].forEach(d=>{const x=view[ci+d];if(x)fetch('charts/'+safe(x.sym)+'.json')});
-  range(126);
+  rch=LightweightCharts.createChart($('#rv'),{...o,rightPriceScale:{scaleMargins:{top:.1,bottom:.1}}});
+  const rs=rch.addLineSeries({color:'#6b4fd1',lineWidth:1,priceLineVisible:false}),rv=rsiA(a.map(r=>r[4]));
+  rs.setData(a.map((r,i)=>rv[i]==null?{time:r[0]}:{time:r[0],value:rv[i]}));
+  [70,50,30].forEach(p=>rs.createPriceLine({price:p,color:'#b9c7bf',lineWidth:1,lineStyle:2,axisLabelVisible:false}));
+  const link=(x,y)=>x.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(r&&!sync){sync=1;y.timeScale().setVisibleLogicalRange(r);sync=0}});
+  link(ch,rch);link(rch,ch);range(rn);
 }
-const range=k=>ch.timeScale().setVisibleLogicalRange({from:raw.length-k,to:raw.length+2});
-$('#ctl').onclick=e=>{if(e.target.dataset.n){document.querySelectorAll('#ctl .chip').forEach(c=>c.classList.toggle('on',c===e.target));range(+e.target.dataset.n)}
-  if(e.target.dataset.e)ems[e.target.dataset.e].applyOptions({visible:e.target.checked})};
+async function openChart(sym){
+  const s=D.stocks.find(x=>x.sym===sym);$('#m').classList.add('on');$('#mt').textContent=sym;ci=view.findIndex(x=>x.sym===sym);
+  $('#pos').textContent=ci<0?'':`${ci+1} / ${view.length}`;mw();const tk=++ctk;
+  $('#mi').textContent=`₹${n(s.c)} ${n(s.chg)}% · RS ${n(s.rs,0)} · Trend ${s.st2??'–'}/7${s.sec?' · '+s.sec:''}`;$('#tv').href='https://in.tradingview.com/chart/?symbol=NSE:'+encodeURIComponent(sym);
+  if(ch){ch.remove();ch=null}if(rch){rch.remove();rch=null}
+  const j=await fetch('charts/'+safe(sym)+'.json').then(r=>r.json());if(tk!==ctk)return;
+  raw=j.r;mk=j.m||{};draw();
+  [1,-1].forEach(d=>{const x=view[ci+d];if(x)fetch('charts/'+safe(x.sym)+'.json')});
+}
+$('#ctl').onclick=e=>{const t=e.target;
+  if(t.dataset.n){document.querySelectorAll('#ctl [data-n]').forEach(c=>c.classList.toggle('on',c===t));range(+t.dataset.n)}
+  if(t.dataset.tf){tf=t.dataset.tf;document.querySelectorAll('#ctl [data-tf]').forEach(c=>c.classList.toggle('on',c===t));if(raw.length)draw()}
+  if(t.dataset.e&&ems[t.dataset.e])ems[t.dataset.e].applyOptions({visible:t.checked})};
 const closeM=()=>{$('#m').classList.remove('on');render()};
 const mw=()=>{const y=$('#mt').textContent,w=wl[y]||'';$('#mw').innerHTML=['A','B','C'].map(l=>`<i data-w="${y}|${l}" class="${w.includes(l)?'on':''}" title="${l}"></i>`).join('')};
 $('#mw').onclick=e=>{const w=e.target.dataset.w;if(w){tw(w);mw()}};
@@ -152,9 +205,9 @@ $('#go').onclick=()=>{
   const M=Object.fromEntries(D.stocks.map(s=>[s.sym,s])),miss=sy.filter(x=>!M[x]||!M[x][sc]);
   const extra=D.stocks.filter(s=>s[sc]&&!sy.includes(s.sym)).map(s=>s.sym);
   $('#out').innerHTML=`<b>${sy.length-miss.length}/${sy.length}</b> of your list are in our ${N[sc]} scan.<br>`+
-    miss.map(x=>`✗ <b>${x}</b>: ${M[x]?'fails '+M[x][k].join(', ')+` (${M[x].bars} bars, close ${M[x].c}, 250d high ${M[x].h250})`:(D.excluded[x]||'not found in NSE EQ/BE data (wrong symbol?)')}`).join('<br>')+
+    miss.map(x=>`✗ <b>${x}</b>: ${M[x]?'fails '+M[x][k].join(', ')+` (${M[x].bars} bars, close ${M[x].c}, EMA200 ${M[x].e200}, 250d high ${M[x].h250}, biggest 1-day move ${M[x].mdd}% on ${M[x].mdt}${M[x].adj!==1?', price history adjusted x'+M[x].adj:''})`:(D.excluded[x]||'not found in NSE EQ/BE data (wrong symbol?)')}`).join('<br>')+
     `<br><br><b>In ours but not in your list (${extra.length}):</b> ${extra.join(', ')||'none'}`};
-$('#csv').onclick=e=>{const c=['sym','c','chg','rsi','vx','gap','hi52','e20p','cross','st2','rs','bog','bov','bod','mc','bars'];
+$('#csv').onclick=e=>{const c=['sym','sec','c','chg','rsi','vx','gap','hi52','e20p','cross','st2','rs','bog','bov','bod','mc','bars'];
   navigator.clipboard.writeText([c.join('\t'),...view.map(s=>c.map(k=>s[k]??'').join('\t'))].join('\n'));
   e.target.textContent='Copied '+view.length;setTimeout(()=>e.target.textContent='Copy data',1500)};
 </script></body></html>
