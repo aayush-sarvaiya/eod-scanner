@@ -2,7 +2,7 @@
 import os, re, io, sys, json, time, datetime as dt
 import numpy as np, pandas as pd, requests
 
-HIST, MCAP, OUT = "data/history.csv.gz", "mcap.csv", "site"   # mcap.csv: symbol,mcap_cr (optional)
+HIST, MCAP, OUT = "data/history2.csv.gz", "mcap.csv", "site"   # mcap.csv: symbol,mcap_cr (optional)
 KEEP_DAYS = 430
 UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/"}
 URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{}.csv"
@@ -24,7 +24,7 @@ def fetch_day(d):
         return None  # weekend/holiday/not yet published
     df = pd.read_csv(io.StringIO(r.text), skipinitialspace=True)
     df.columns = df.columns.str.strip()
-    df = df[df["SERIES"].str.strip() == "EQ"]
+    df = df[df["SERIES"].str.strip().isin(["EQ", "BE"])]
     o = pd.DataFrame({"date": d.isoformat(), "symbol": df["SYMBOL"].str.strip(),
                       "open": df["OPEN_PRICE"], "high": df["HIGH_PRICE"], "low": df["LOW_PRICE"],
                       "close": df["CLOSE_PRICE"], "prev": df["PREV_CLOSE"], "vol": df["TTL_TRD_QNTY"]})
@@ -86,24 +86,34 @@ def equity_symbols():
 def run(h):
     W = lambda c: h.pivot(index="date", columns="symbol", values=c).sort_index()
     C, O, Hi, L, V, P = (W(c) for c in ("close", "open", "high", "low", "vol", "prev"))
-    ok = C.notna().sum() >= 200
+    nb = C.notna().sum()
+    ok = nb >= 60
     eq = equity_symbols()
     if eq:
         ok &= pd.Series(C.columns.isin(eq), index=C.columns)
     else:
         print("WARNING: equity list unavailable, ETFs not removed")
+    excl = {x: "under 60 days of history (recent listing?)" for x in ok.index[nb < 60]}
+    if eq:
+        excl.update({x: "not a regular share in NSE's equity list (ETF/fund, or list out of date)" for x in ok.index if x not in eq and nb[x] >= 60})
     C, O, Hi, L, V, P = (x.loc[:, ok] for x in (C, O, Hi, L, V, P))
+    # back-adjust for splits/bonus/demergers: NSE's PREV_CLOSE is adjusted on the ex-date
+    f = P / C.shift(1)
+    f = f.where((f - 1).abs() > .03, 1).fillna(1)
+    m = f.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1)
+    O, Hi, L, C, P = (x * m for x in (O, Hi, L, C, P))
+    V = V / m
     e = {n: C.ewm(span=n, adjust=False).mean() for n in (10, 20, 21, 50, 200)}
     d = C.diff()
     up = d.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
     dn = (-d.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rsi = 100 - 100 / (1 + up / dn.replace(0, np.nan))
     rsima = rsi.rolling(14).mean()
-    v9, v20, v50 = (V.rolling(n).mean() for n in (9, 20, 50))
+    v9, v20, v50 = (V.rolling(n, min_periods=int(n * .7)).mean() for n in (9, 20, 50))
     rng = Hi - L
-    hi60 = Hi.rolling(60).max().shift(1)
-    hi250 = Hi.rolling(250, min_periods=200).max()
-    lo250 = L.rolling(250, min_periods=200).min()
+    hi60 = Hi.rolling(60, min_periods=40).max().shift(1)
+    hi250 = Hi.rolling(250, min_periods=50).max()
+    lo250 = L.rolling(250, min_periods=50).min()
 
     mc = pd.Series(np.nan, index=C.columns)
     has_mc = os.path.exists(MCAP)
@@ -113,7 +123,7 @@ def run(h):
     for n in range(2, 7):
         spike |= (C.shift(n) > C.shift(n + 1) * 1.05) & (V.shift(n) > v20.shift(n + 1) * 1.8)
     TC = {"close>EMA21": C > e[21], "EMA21>EMA50": e[21] > e[50], "EMA50>EMA200": e[50] > e[200],
-          "close>96% of 60d high": C > hi60 * .96, "range<65% of 20d avg range": rng < rng.rolling(20).mean() * .65,
+          "close>96% of 60d high": C > hi60 * .96, "range<65% of 20d avg range": rng < rng.rolling(20, min_periods=14).mean() * .65,
           "volume>1 lakh": V > 1e5}
     PC = {"close>EMA10": C > e[10], "close>EMA20": C > e[20], "close>EMA50": C > e[50], "close>EMA200": C > e[200],
           "EMA10>EMA20": e[10] > e[20], "close<125% of EMA20": C < e[20] * 1.25, "RSI>52": rsi > 52,
@@ -143,6 +153,12 @@ def run(h):
     s = (e[10] > e[20]).astype(int)
     cs = s.cumsum()
     cross = (cs - cs.where(s == 0).ffill().fillna(0)).iloc[-1]
+    bg, bv, bd = (pd.Series(np.nan, index=C.columns) for _ in range(3))
+    for k in range(6, 1, -1):  # most recent qualifying breakout candle, 2-6 days ago
+        hit = ((C.shift(k) > C.shift(k + 1) * 1.05) & (V.shift(k) > v20.shift(k + 1) * 1.8)).iloc[-1]
+        bg = bg.where(~hit, (C.shift(k) / C.shift(k + 1) - 1).iloc[-1] * 100)
+        bv = bv.where(~hit, (V.shift(k) / v20.shift(k + 1)).iloc[-1])
+        bd = bd.where(~hit, k)
     l1 = lambda x: x.iloc[-1]
 
     df = pd.DataFrame({
@@ -152,6 +168,7 @@ def run(h):
         "aligned": ((e[10] > e[20]) & (e[20] > e[50]) & (e[50] > e[200])).iloc[-1],
         "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
         "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "mc": mc,
+        "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
     })
     df = df[l1(C).notna()].round(2).reset_index().rename(columns={"symbol": "sym"})
 
@@ -169,7 +186,7 @@ def run(h):
         rows = [[a, *q] for a, q in zip(idx, zip(*cols)) if q[3] == q[3]]
         with open(f"{OUT}/charts/{re.sub(r'[^A-Za-z0-9_-]', '_', sym)}.json", "w") as f:
             json.dump(rows, f, separators=(",", ":"))
-    out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health,
+    out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health, "excluded": excl,
            "stocks": json.loads(df.to_json(orient="records"))}
     with open(f"{OUT}/data.json", "w") as f:
         json.dump(out, f, separators=(",", ":"))
