@@ -2,10 +2,19 @@
 import os, re, io, sys, json, time, datetime as dt
 import numpy as np, pandas as pd, requests
 
-HIST, MCAP, OUT = "data/history2.csv.gz", "mcap.csv", "site"   # mcap.csv: symbol,mcap_cr (optional)
-KEEP_DAYS = 430
+HIST, MCAP, OUT = "data/history3.csv.gz", "mcap.csv", "site"   # mcap.csv: symbol,mcap_cr (optional)
+KEEP_DAYS = 830   # ~2.3 years: lets the 200 EMA settle properly
 # Scanner 3 (base after run-up) settings
 BASE = dict(runup=.50, depth=.35, min_days=15, max_days=120, near=.10, tight=.80)
+SECTOR_LISTS = ["ind_nifty500list", "ind_niftymicrocap250_list", "ind_niftytotalmarket_list"]  # NSE lists with an 'Industry' column
+GROUPS = {"PSU Bank": "ind_niftypsubanklist", "Private Bank": "ind_niftyprivatebanklist", "Bank": "ind_niftybanklist",
+          "Financial Services": "ind_niftyfinancelist", "IT": "ind_niftyitlist", "Pharma": "ind_niftypharmalist",
+          "Healthcare": "ind_niftyhealthcarelist", "Auto": "ind_niftyautolist", "FMCG": "ind_niftyfmcglist",
+          "Metal": "ind_niftymetallist", "Media": "ind_niftymedialist", "Realty": "ind_niftyrealtylist",
+          "Oil & Gas": "ind_niftyoilgaslist", "Consumer Durables": "ind_niftyconsumerdurableslist",
+          "PSE (govt companies)": "ind_niftypselist", "Energy": "ind_niftyenergylist",
+          "Infrastructure": "ind_niftyinfralist", "Defence": "ind_niftyindiadefencelist"}
+SECJ, SECCSV = "data/sectors.json", "sectors.csv"   # sectors.csv (optional): symbol,sector[,group] overrides everything
 UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/"}
 URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{}.csv"
 COLS = ["date", "symbol", "open", "high", "low", "close", "prev", "vol"]
@@ -38,7 +47,7 @@ def update():
     os.makedirs("data", exist_ok=True)
     hist = pd.read_csv(HIST) if os.path.exists(HIST) else pd.DataFrame(columns=COLS)
     today = dt.date.today()
-    d = (dt.date.fromisoformat(hist["date"].max()) + dt.timedelta(days=1)) if len(hist) else today - dt.timedelta(days=420)
+    d = (dt.date.fromisoformat(hist["date"].max()) + dt.timedelta(days=1)) if len(hist) else today - dt.timedelta(days=800)
     new, fails = [], 0
     while d <= today:
         if d.weekday() < 5:
@@ -67,6 +76,51 @@ def update():
 
 
 EQL = "data/equity_list.csv"
+
+
+def nse_list(name):
+    try:
+        r = requests.get(f"https://nsearchives.nseindia.com/content/indices/{name}.csv", headers=UA, timeout=20)
+        if r.status_code == 200 and len(r.content) > 500:
+            df = pd.read_csv(io.StringIO(r.text))
+            df.columns = df.columns.str.strip()
+            return df
+    except Exception:
+        pass
+    return None
+
+
+def sector_map():
+    """symbol -> {"s": sector, "g": [groups]}; refreshed weekly (cached in data/sectors.json)."""
+    m = json.load(open(SECJ)) if os.path.exists(SECJ) else {}
+    if not m or time.time() - os.path.getmtime(SECJ) > 7 * 86400:
+        new, ok = {}, 0
+        for name in SECTOR_LISTS:
+            df = nse_list(name)
+            if df is not None and {"Symbol", "Industry"} <= set(df.columns):
+                ok += 1
+                for sym, ind in zip(df["Symbol"].str.strip(), df["Industry"].astype(str).str.strip()):
+                    new.setdefault(sym, {"s": ind, "g": []})
+        for g, name in GROUPS.items():
+            df = nse_list(name)
+            if df is not None and "Symbol" in df.columns:
+                ok += 1
+                for sym in df["Symbol"].str.strip():
+                    new.setdefault(sym, {"s": None, "g": []})["g"].append(g)
+        print("sector lists loaded:", ok, "| stocks tagged:", len(new))
+        if new:
+            m = new
+            json.dump(m, open(SECJ, "w"))
+    if os.path.exists(SECCSV):
+        o = pd.read_csv(SECCSV)
+        o.columns = o.columns.str.strip().str.lower()
+        for _, w in o.iterrows():
+            e = m.setdefault(str(w["symbol"]).strip(), {"s": None, "g": []})
+            if pd.notna(w.get("sector")):
+                e["s"] = str(w["sector"]).strip()
+            if "group" in o.columns and pd.notna(w.get("group")):
+                e["g"] = sorted(set(e["g"] + [str(w["group"]).strip()]))
+    return m
 
 
 def equity_symbols():
@@ -101,7 +155,8 @@ def run(h):
     C, O, Hi, L, V, P = (x.loc[:, ok] for x in (C, O, Hi, L, V, P))
     # back-adjust for splits/bonus/demergers: NSE's PREV_CLOSE is adjusted on the ex-date
     f = P / C.shift(1)
-    f = f.where((f - 1).abs() > .03, 1).fillna(1)
+    f = f.where((f - 1).abs() > .03, 1).where((f > .1) & (f < 10), 1).fillna(1)
+    f.loc[:, (f != 1).sum() > 6] = 1   # more than 6 'events' in the window = bad data, don't adjust
     m = f.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1)
     O, Hi, L, C, P = (x * m for x in (O, Hi, L, C, P))
     V = V / m
@@ -142,31 +197,43 @@ def run(h):
     patti, pf = verdict(PC)
 
     # Scanner 3: base after a big run-up (works for IPOs: no 200-day rules)
-    B = BASE
-    W = 180
-    Hw, Lw = Hi.iloc[-W:].to_numpy(float), L.iloc[-W:].to_numpy(float)
-    with np.errstate(all="ignore"):
-        cm = np.fmin.accumulate(np.where(np.isnan(Lw), np.inf, Lw), axis=0)   # running low
-        ratio = np.where(np.isnan(Hw) | np.isinf(cm), 0, Hw / cm)              # high vs lowest low before it
-        pk = ratio.argmax(axis=0)
-        cols = np.arange(Hw.shape[1])
-        Hpk = Hw[pk, cols]
-        after = np.arange(Hw.shape[0])[:, None] > pk[None, :]
-        blow = np.where(after, np.where(np.isnan(Lw), np.inf, Lw), np.inf).min(axis=0)
-        depth = pd.Series(np.where(np.isinf(blow), np.nan, (Hpk - blow) / Hpk), index=C.columns)
-    runup = pd.Series(ratio.max(axis=0) - 1, index=C.columns)
-    dsp = pd.Series(Hw.shape[0] - 1 - pk, index=C.columns)
-    Hpk = pd.Series(Hpk, index=C.columns)
-    r10 = rng.rolling(10, min_periods=8).mean().iloc[-1]
-    r30 = rng.rolling(30, min_periods=20).mean().iloc[-1]
-    QC = {f"prior run-up>={B['runup']:.0%}": runup >= B["runup"],
-          f"peak {B['min_days']}-{B['max_days']} days ago": (dsp >= B["min_days"]) & (dsp <= B["max_days"]),
-          f"base depth<={B['depth']:.0%}": depth <= B["depth"],
-          f"close within {B['near']:.0%} of peak": C.iloc[-1] >= (1 - B["near"]) * Hpk,
-          f"10d range<={B['tight']:.0%} of 30d avg": r10 <= B["tight"] * r30,
-          "close>EMA50": (C > e[50]).iloc[-1], "EMA21>EMA50": (e[21] > e[50]).iloc[-1],
-          "volume>1 lakh": (V > 1e5).iloc[-1]}
+    B, W = BASE, 180
+    R10 = rng.rolling(10, min_periods=8).mean()
+    R30 = rng.rolling(30, min_periods=20).mean()
+    A50, E2150, VL = C > e[50], e[21] > e[50], V > 1e5
+
+    def base_at(t):
+        """Base-after-run-up conditions using the first t rows (t = len(C) for today)."""
+        Hw, Lw = Hi.iloc[max(0, t - W):t].to_numpy(float), L.iloc[max(0, t - W):t].to_numpy(float)
+        with np.errstate(all="ignore"):
+            cm = np.fmin.accumulate(np.where(np.isnan(Lw), np.inf, Lw), axis=0)   # running low
+            ratio = np.where(np.isnan(Hw) | np.isinf(cm), 0, Hw / cm)              # high vs lowest low before it
+            pk = ratio.argmax(axis=0)
+            Hp = Hw[pk, np.arange(Hw.shape[1])]
+            after = np.arange(Hw.shape[0])[:, None] > pk[None, :]
+            blow = np.where(after, np.where(np.isnan(Lw), np.inf, Lw), np.inf).min(axis=0)
+            dep = np.where(np.isinf(blow), np.nan, (Hp - blow) / Hp)
+        S = lambda x: pd.Series(x, index=C.columns)
+        ru, dsp, Hp, dep = S(ratio.max(axis=0) - 1), S(Hw.shape[0] - 1 - pk), S(Hp), S(dep)
+        Q = {f"prior run-up>={B['runup']:.0%}": ru >= B["runup"],
+             f"peak {B['min_days']}-{B['max_days']} days ago": (dsp >= B["min_days"]) & (dsp <= B["max_days"]),
+             f"base depth<={B['depth']:.0%}": dep <= B["depth"],
+             f"close within {B['near']:.0%} of peak": C.iloc[t - 1] >= (1 - B["near"]) * Hp,
+             f"10d range<={B['tight']:.0%} of 30d avg": R10.iloc[t - 1] <= B["tight"] * R30.iloc[t - 1],
+             "close>EMA50": A50.iloc[t - 1], "EMA21>EMA50": E2150.iloc[t - 1], "volume>1 lakh": VL.iloc[t - 1]}
+        return Q, ru, dsp, dep, Hp
+
+    QC, runup, dsp, depth, Hpk = base_at(len(C))
     base, bf = verdict(QC)
+
+    # scan-hit history (for chart markers): tight / 3 Patti over the chart window, base over the last 120 days
+    hist_of = lambda CD: pd.DataFrame(np.logical_and.reduce([v.to_numpy(bool) for v in CD.values() if v is not None]),
+                                      index=C.index, columns=C.columns)
+    starts = lambda hit: hit & ~hit.shift(1, fill_value=False)
+    ts = range(max(30, len(C) - 119), len(C) + 1)
+    bh = pd.DataFrame(np.array([np.logical_and.reduce([v.to_numpy(bool) for v in base_at(t)[0].values()]) for t in ts]),
+                      index=[C.index[t - 1] for t in ts], columns=C.columns)
+    mk = {"T": starts(hist_of(TC)).iloc[-260:], "P": starts(hist_of(PC)).iloc[-260:], "B": starts(bh)}
 
     # Relative strength (IBD-style), rank 1-99 across all stocks
     r = lambda n: C / C.shift(n) - 1
@@ -191,7 +258,11 @@ def run(h):
         bv = bv.where(~hit, (V.shift(k) / v20.shift(k + 1)).iloc[-1])
         bd = bd.where(~hit, k)
     l1 = lambda x: x.iloc[-1]
+    mv = C / C.shift(1) - 1   # biggest remaining 1-day move: reveals unadjusted splits/demergers
+    use_min = mv.min().abs() > mv.max()
+    big, bigd = mv.min().where(use_min, mv.max()) * 100, mv.idxmin().where(use_min, mv.idxmax())
 
+    sm = sector_map()
     df = pd.DataFrame({
         "c": l1(C), "chg": (l1(C) / l1(P) - 1) * 100, "rsi": l1(rsi), "rsi_ma": l1(rsima),
         "vx": l1(V / v9), "gap": (l1(O) / l1(P) - 1) * 100, "hi52": (l1(C) / l1(hi250) - 1) * 100,
@@ -200,24 +271,28 @@ def run(h):
         "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
         "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "base": base, "bf": bf, "ru": runup * 100, "bdy": dsp, "bdp": depth * 100,
         "pk": (l1(C) / Hpk - 1) * 100, "mc": mc,
-        "to": l1(v50 * C) / 1e7, "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
+        "to": l1(v50 * C) / 1e7, "a50": l1(C > e[50]), "a200": l1(C > e[200]).where(~young),
+        "r1m": (l1(C) / C.iloc[-22] - 1) * 100, "sec": pd.Series([sm.get(x, {}).get("s") for x in C.columns], index=C.columns),
+        "grp": pd.Series([sm.get(x, {}).get("g", []) for x in C.columns], index=C.columns), "e200": l1(e[200]), "adj": m.iloc[0], "mdd": big, "mdt": bigd, "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
     })
     df = df[l1(C).notna()].round(2).reset_index().rename(columns={"symbol": "sym"})
 
     n = C.notna().sum(axis=1)
     pc = lambda m: m.sum(axis=1) / n * 100
     M = {"Advance / decline": ((d > 0).sum(axis=1) - (d < 0).sum(axis=1)) / n * 100,
-         "Above 20 EMA": pc(C > e[20]), "Above 200 EMA": pc(C > e[200]), "RSI above 60": pc(rsi > 60),
+         "Above 20 EMA": pc(C > e[20]), "Above 50 EMA": pc(C > e[50]), "Above 200 EMA": pc(C > e[200]), "RSI above 60": pc(rsi > 60),
          "Near 52-week high": pc(C >= hi250 * .9), "Recent breakout": brk.rolling(5).max().sum(axis=1) / n * 100}
-    health = [{"k": k, "v": round(x.iloc[-1], 1), "d": round(x.iloc[-1] - x.iloc[-2], 1)} for k, x in M.items()]
+    health = [{"k": k, "v": round(x.iloc[-1], 1), "d": round(x.iloc[-1] - x.iloc[-2], 1),
+               "h": x.iloc[-120:].round(1).ffill().fillna(0).tolist()} for k, x in M.items()]
 
     os.makedirs(f"{OUT}/charts", exist_ok=True)
     idx = C.index[-260:].tolist()
     for sym in df["sym"]:
         cols = [x[sym].iloc[-260:].round(2).tolist() for x in (O, Hi, L, C)] + [V[sym].iloc[-260:].tolist()]
         rows = [[a, *q] for a, q in zip(idx, zip(*cols)) if q[3] == q[3]]
+        m = {k: v.index[v[sym].to_numpy()].tolist() for k, v in mk.items()}
         with open(f"{OUT}/charts/{re.sub(r'[^A-Za-z0-9_-]', '_', sym)}.json", "w") as f:
-            json.dump(rows, f, separators=(",", ":"))
+            json.dump({"r": rows, "m": m}, f, separators=(",", ":"))
     out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health, "excluded": excl, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
            "stocks": json.loads(df.to_json(orient="records"))}
     with open(f"{OUT}/data.json", "w") as f:
