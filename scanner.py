@@ -1,0 +1,132 @@
+"""NSE EOD scanner: fetch Bhavcopy -> indicators -> scans -> site/data.json + site/charts/*.json"""
+import os, re, io, sys, json, time, datetime as dt
+import numpy as np, pandas as pd, requests
+
+HIST, MCAP, OUT = "data/history.csv.gz", "mcap.csv", "site"   # mcap.csv: symbol,mcap_cr (optional)
+KEEP_DAYS = 430
+UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/"}
+URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{}.csv"
+COLS = ["date", "symbol", "open", "high", "low", "close", "prev", "vol"]
+
+
+def fetch_day(d):
+    try:
+        r = requests.get(URL.format(d.strftime("%d%m%Y")), headers=UA, timeout=30)
+    except requests.RequestException:
+        return None
+    if r.status_code != 200 or len(r.content) < 1000:
+        return None  # weekend/holiday/not yet published
+    df = pd.read_csv(io.StringIO(r.text), skipinitialspace=True)
+    df.columns = df.columns.str.strip()
+    df = df[df["SERIES"].str.strip() == "EQ"]
+    o = pd.DataFrame({"date": d.isoformat(), "symbol": df["SYMBOL"].str.strip(),
+                      "open": df["OPEN_PRICE"], "high": df["HIGH_PRICE"], "low": df["LOW_PRICE"],
+                      "close": df["CLOSE_PRICE"], "prev": df["PREV_CLOSE"], "vol": df["TTL_TRD_QNTY"]})
+    o[COLS[2:]] = o[COLS[2:]].apply(pd.to_numeric, errors="coerce")
+    return o.dropna()
+
+
+def update():
+    os.makedirs("data", exist_ok=True)
+    hist = pd.read_csv(HIST) if os.path.exists(HIST) else pd.DataFrame(columns=COLS)
+    today = dt.date.today()
+    d = (dt.date.fromisoformat(hist["date"].max()) + dt.timedelta(days=1)) if len(hist) else today - dt.timedelta(days=420)
+    new = []
+    while d <= today:
+        if d.weekday() < 5:
+            x = fetch_day(d)
+            if x is not None:
+                new.append(x)
+            time.sleep(0.4)
+        d += dt.timedelta(days=1)
+    if new:
+        hist = pd.concat([hist] + new)
+    hist = hist.drop_duplicates(["date", "symbol"])
+    hist = hist[hist["date"] >= (today - dt.timedelta(days=KEEP_DAYS)).isoformat()]
+    hist.to_csv(HIST, index=False, compression="gzip")
+    return hist
+
+
+def run(h):
+    W = lambda c: h.pivot(index="date", columns="symbol", values=c).sort_index()
+    C, O, Hi, L, V, P = (W(c) for c in ("close", "open", "high", "low", "vol", "prev"))
+    ok = C.notna().sum() >= 200
+    C, O, Hi, L, V, P = (x.loc[:, ok] for x in (C, O, Hi, L, V, P))
+    e = {n: C.ewm(span=n, adjust=False).mean() for n in (10, 20, 21, 50, 200)}
+    d = C.diff()
+    up = d.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    dn = (-d.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    rsi = 100 - 100 / (1 + up / dn.replace(0, np.nan))
+    rsima = rsi.rolling(14).mean()
+    v9, v20, v50 = (V.rolling(n).mean() for n in (9, 20, 50))
+    rng = Hi - L
+    hi60 = Hi.rolling(60).max().shift(1)
+    hi250 = Hi.rolling(250, min_periods=200).max()
+    lo250 = L.rolling(250, min_periods=200).min()
+
+    # Scanner 1: tightness near high
+    tight = ((C > e[21]) & (e[21] > e[50]) & (e[50] > e[200]) & (C > hi60 * .96)
+             & (rng < rng.rolling(20).mean() * .65) & (V > 1e5)).iloc[-1]
+    # Scanner 2: 3 Patti replica
+    spike = pd.DataFrame(False, index=C.index, columns=C.columns)
+    for n in range(2, 7):
+        spike |= (C.shift(n) > C.shift(n + 1) * 1.05) & (V.shift(n) > v20.shift(n + 1) * 1.8)
+    patti = ((C > e[10]) & (C > e[20]) & (C > e[50]) & (C > e[200]) & (e[10] > e[20])
+             & (C > e[20] * 1.02) & (C < e[20] * 1.18) & (rsi > 52) & (C > hi250 * .72)
+             & (V < v9 * 1.2) & (v50 * C > 2e7) & spike).iloc[-1]
+    mc = pd.Series(np.nan, index=C.columns)
+    if os.path.exists(MCAP):
+        mc = pd.read_csv(MCAP).set_index("symbol")["mcap_cr"].reindex(C.columns)
+        tight &= (mc > 3000)
+        patti &= (mc > 3000)
+
+    # Relative strength (IBD-style), rank 1-99 across all stocks
+    r = lambda n: C / C.shift(n) - 1
+    score = .4 * r(63) + .2 * r(126) + .2 * r(189) + .2 * r(252)
+    rank = (score.rank(axis=1, pct=True) * 98 + 1).round()
+    hist_rank = [rank.iloc[-k] if len(rank) >= k else rank.iloc[0] * np.nan for k in (31, 16, 6, 1)]
+    r63 = r(63).iloc[-1]
+    # Stage 2 (7 trend checks)
+    s50, s150, s200 = (C.rolling(n).mean() for n in (50, 150, 200))
+    st2 = sum(x.iloc[-1].astype(int) for x in (C > s150, C > s200, s150 > s200, s200 > s200.shift(21),
+                                                s50 > s150, C >= lo250 * 1.3, C >= hi250 * .75))
+    brk = ((C > Hi.rolling(20).max().shift(1)) & (V > v20 * 1.5)).astype(float)
+    bo = brk.rolling(5).max().iloc[-1] == 1
+    s = (e[10] > e[20]).astype(int)
+    cs = s.cumsum()
+    cross = (cs - cs.where(s == 0).ffill().fillna(0)).iloc[-1]
+    l1 = lambda x: x.iloc[-1]
+
+    df = pd.DataFrame({
+        "c": l1(C), "chg": (l1(C) / l1(P) - 1) * 100, "rsi": l1(rsi), "rsi_ma": l1(rsima),
+        "vx": l1(V / v9), "gap": (l1(O) / l1(P) - 1) * 100, "hi52": (l1(C) / l1(hi250) - 1) * 100,
+        "e20p": (l1(C) / l1(e[20]) - 1) * 100, "cross": cross,
+        "aligned": ((e[10] > e[20]) & (e[20] > e[50]) & (e[50] > e[200])).iloc[-1],
+        "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
+        "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "mc": mc,
+    })
+    df = df[l1(C).notna()].round(2).reset_index().rename(columns={"symbol": "sym"})
+
+    n = C.notna().sum(axis=1)
+    pc = lambda m: m.sum(axis=1) / n * 100
+    M = {"Advance / decline": ((d > 0).sum(axis=1) - (d < 0).sum(axis=1)) / n * 100,
+         "Above 20 EMA": pc(C > e[20]), "Above 200 EMA": pc(C > e[200]), "RSI above 60": pc(rsi > 60),
+         "Near 52-week high": pc(C >= hi250 * .9), "Recent breakout": brk.rolling(5).max().sum(axis=1) / n * 100}
+    health = [{"k": k, "v": round(x.iloc[-1], 1), "d": round(x.iloc[-1] - x.iloc[-2], 1)} for k, x in M.items()]
+
+    os.makedirs(f"{OUT}/charts", exist_ok=True)
+    idx = C.index[-260:].tolist()
+    for sym in df["sym"]:
+        cols = [x[sym].iloc[-260:].round(2).tolist() for x in (O, Hi, L, C)] + [V[sym].iloc[-260:].tolist()]
+        rows = [[a, *q] for a, q in zip(idx, zip(*cols)) if q[3] == q[3]]
+        with open(f"{OUT}/charts/{re.sub(r'[^A-Za-z0-9_-]', '_', sym)}.json", "w") as f:
+            json.dump(rows, f, separators=(",", ":"))
+    out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health,
+           "stocks": json.loads(df.to_json(orient="records"))}
+    with open(f"{OUT}/data.json", "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print(C.index[-1], len(df), "stocks | tight", int(tight.sum()), "| patti", int(patti.sum()))
+
+
+if __name__ == "__main__":
+    run(pd.read_csv(HIST) if "--no-fetch" in sys.argv else update())
