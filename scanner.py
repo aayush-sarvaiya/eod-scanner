@@ -168,7 +168,7 @@ def run(h):
         "aligned": ((e[10] > e[20]) & (e[20] > e[50]) & (e[50] > e[200])).iloc[-1],
         "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
         "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "mc": mc,
-        "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
+        "to": l1(v50 * C) / 1e7, "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
     })
     df = df[l1(C).notna()].round(2).reset_index().rename(columns={"symbol": "sym"})
 
@@ -186,7 +186,7 @@ def run(h):
         rows = [[a, *q] for a, q in zip(idx, zip(*cols)) if q[3] == q[3]]
         with open(f"{OUT}/charts/{re.sub(r'[^A-Za-z0-9_-]', '_', sym)}.json", "w") as f:
             json.dump(rows, f, separators=(",", ":"))
-    out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health, "excluded": excl,
+    out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health, "excluded": excl, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
            "stocks": json.loads(df.to_json(orient="records"))}
     with open(f"{OUT}/data.json", "w") as f:
         json.dump(out, f, separators=(",", ":"))
