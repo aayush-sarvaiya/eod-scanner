@@ -72,12 +72,13 @@ select{padding:6px 8px;border:1px solid var(--bd);border-radius:8px;background:#
 const $=s=>document.querySelector(s), safe=s=>s.replace(/[^A-Za-z0-9_-]/g,'_');
 {const o=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'aayush-sarvaiya',p=location.pathname.split('/')[1]||'',rp=/^[\w-]+$/.test(p)?p:'eod-scanner';
 $('#run').href=`https://github.com/${o}/${rp}/actions/workflows/scan.yml`}
-const F={all:null,tight:s=>s.tight,patti:s=>s.patti,aligned:s=>s.aligned,rsl:s=>s.rs>=80,bo:s=>s.bo,rsima:s=>s.rsi>s.rsi_ma,st2:s=>s.st2>=6};
-const N={all:'All stocks',tight:'Tightness near high',patti:'3 Patti',aligned:'EMAs Aligned',rsl:'RS Leaders',bo:'Breakout stocks',rsima:'RSI > MA',st2:'Stage 2 (6+/7)'};
-const COL=[['#','#'],['wl','Watchlist'],['sym','Ticker'],['c','Price'],['chg','1D%'],['rsi','RSI'],['vx','Vol 1D/9D'],['gap','Gap'],['hi52','52W high'],['e20p','% from 20EMA'],['cross','10>20 days'],['st2','Stage 2'],['rs','RS'],['rsh','RS rank T-30 → T0'],['bog','BO candle %'],['bov','BO vol x'],['bod','BO days ago'],['rsm','RS mom'],['to','Avg turnover Cr'],['mc','M.Cap Cr']];
+const F={all:null,tight:s=>s.tight,patti:s=>s.patti,base:s=>s.base,ipo:s=>s.bars<250,aligned:s=>s.aligned,rsl:s=>s.rs>=80,bo:s=>s.bo,rsima:s=>s.rsi>s.rsi_ma,st2:s=>s.st2>=6};
+const N={all:'All stocks',tight:'Tightness near high',patti:'3 Patti',base:'Base after run-up',aligned:'EMAs Aligned',rsl:'RS Leaders',bo:'Breakout stocks',rsima:'RSI > MA',st2:'Trend template (6+/7)',ipo:'IPO / new listings'};
+const COL=[['#','#'],['wl','Watchlist'],['sym','Ticker'],['c','Price'],['chg','1D%'],['rsi','RSI'],['vx','Vol 1D/9D'],['gap','Gap'],['hi52','52W high'],['e20p','% from 20EMA'],['cross','10>20 days'],['st2','Trend x/7'],['ru','Run-up %'],['bdy','Base days'],['bdp','Base depth %'],['pk','From peak %'],['rs','RS'],['rsh','RS rank T-30 → T0'],['bog','BO candle %'],['bov','BO vol x'],['bod','BO days ago'],['rsm','RS mom'],['to','Avg turnover Cr'],['mc','M.Cap Cr']];
 let D,f='patti',q='',sk='chg',sd=-1,lim=100,view=[],wl={},liq=0,wf='',ci=-1,ctk=0;
 try{wl=JSON.parse(localStorage.getItem('wl')||'{}')}catch(e){}
 try{const p=JSON.parse(localStorage.getItem('prefs')||'{}');if(p.f&&N[p.f])f=p.f;liq=p.liq||0}catch(e){}
+const pc=x=>x==null?'–':x.toFixed(0)+'%';
 const sp=()=>{try{localStorage.setItem('prefs',JSON.stringify({f,liq}))}catch(e){}};
 const tw=w=>{const[y,l]=w.split('|');let v=wl[y]||'';v=v.includes(l)?v.replace(l,''):v+l;wl[y]=v;try{localStorage.setItem('wl',JSON.stringify(wl))}catch(x){}};
 const n=(x,d=1)=>x==null?'–':x.toFixed(d), cl=x=>x==null?'':x>0?'up':x<0?'dn':'';
@@ -89,9 +90,9 @@ function render(){
   $('#th').innerHTML='<tr>'+COL.map(([k,l])=>`<th data-k="${k}" class="${k==='sym'?'t':''}">${l}${k===sk?(sd<0?' ↓':' ↑'):''}</th>`).join('')+'</tr>';
   $('#tb').innerHTML=view.slice(0,lim).map((s,i)=>{const w=wl[s.sym]||'';
     return `<tr><td>${i+1}</td><td><span class="w">${['A','B','C'].map(l=>`<i data-w="${s.sym}|${l}" class="${w.includes(l)?'on':''}" title="${l}"></i>`).join('')}</span></td>
-    <td class="t" data-s="${s.sym}">${s.sym}${s.tight?'<span class="tag">TIGHT</span>':''}${s.patti?'<span class="tag">3P</span>':''}</td>
+    <td class="t" data-s="${s.sym}">${s.sym}${s.tight?'<span class="tag">TIGHT</span>':''}${s.patti?'<span class="tag">3P</span>':''}${s.base?'<span class="tag">BASE</span>':''}${s.bars<250?'<span class="tag" style="background:#6b4fd1">IPO</span>':''}</td>
     <td>${n(s.c)}</td><td class="${cl(s.chg)}">${n(s.chg)}%</td><td>${n(s.rsi,0)}</td><td>${n(s.vx)}x</td><td>${n(s.gap)}%</td><td>${n(s.hi52)}%</td><td>${n(s.e20p)}%</td>
-    <td>${s.cross??'–'}</td><td>${s.st2}/7</td><td>${rc(s.rs)}</td><td>${[s.rs30,s.rs15,s.rs5,s.rs].map(rc).join(' → ')}</td><td>${s.bog==null?'–':n(s.bog)+'%'}</td><td>${s.bov==null?'–':n(s.bov)+'x'}</td><td>${s.bod??'–'}</td><td>${n(s.rsm)}</td><td>${n(s.to,1)}</td><td>${n(s.mc,0)}</td></tr>`}).join('');
+    <td>${s.cross??'–'}</td><td>${s.st2==null?'–':s.st2+'/7'}</td><td>${pc(s.ru)}</td><td>${s.bdy??'–'}</td><td>${pc(s.bdp)}</td><td>${s.pk==null?'–':n(s.pk)+'%'}</td><td>${rc(s.rs)}</td><td>${[s.rs30,s.rs15,s.rs5,s.rs].map(rc).join(' → ')}</td><td>${s.bog==null?'–':n(s.bog)+'%'}</td><td>${s.bov==null?'–':n(s.bov)+'x'}</td><td>${s.bod??'–'}</td><td>${n(s.rsm)}</td><td>${n(s.to,1)}</td><td>${n(s.mc,0)}</td></tr>`}).join('');
   $('#more').style.display=view.length>lim?'':'none';
 }
 fetch('data.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{D=d;$('#date').textContent='Data as of '+d.date+(d.built?' · updated '+new Date(d.built).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'');
@@ -106,14 +107,14 @@ $('#q').oninput=e=>{q=e.target.value.toUpperCase().trim();lim=100;render()};
 $('#more').onclick=()=>{lim+=100;render()};
 $('#th').onclick=e=>{const k=e.target.dataset.k;if(!k||['#','wl','rsh'].includes(k))return;sd=(k===sk)?-sd:-1;sk=k;render()};
 $('#copy').onclick=e=>{navigator.clipboard.writeText(view.map(s=>'NSE:'+s.sym).join(','));e.target.textContent='Copied '+view.length;setTimeout(()=>e.target.textContent='Copy tickers',1500)};
-$('#tb').onclick=e=>{const w=e.target.dataset.w,s=e.target.dataset.s;
+$('#tb').onclick=e=>{const w=e.target.dataset.w,s=e.target.closest('[data-s]')?.dataset.s;
   if(w){tw(w);e.target.classList.toggle('on')}
   else if(s)openChart(s)};
 let ch,cs,ems={},raw=[];
 const ema=(a,p)=>{const k=2/(p+1);let v=null;return a.map(x=>v=(v==null?x:x*k+v*(1-k)))};
 async function openChart(sym){
   const s=D.stocks.find(x=>x.sym===sym);$('#m').classList.add('on');$('#mt').textContent=sym;ci=view.findIndex(x=>x.sym===sym);$('#pos').textContent=ci<0?'':`${ci+1} / ${view.length}`;mw();const tk=++ctk;
-  $('#mi').textContent=`₹${n(s.c)} ${n(s.chg)}% · RS ${n(s.rs,0)} · Stage 2 ${s.st2}/7`;$('#tv').href='https://in.tradingview.com/chart/?symbol=NSE:'+encodeURIComponent(sym);
+  $('#mi').textContent=`₹${n(s.c)} ${n(s.chg)}% · RS ${n(s.rs,0)} · Trend ${s.st2??'–'}/7`;$('#tv').href='https://in.tradingview.com/chart/?symbol=NSE:'+encodeURIComponent(sym);
   if(ch){ch.remove();ch=null}
   const rw=await fetch('charts/'+safe(sym)+'.json').then(r=>r.json());if(tk!==ctk)return;raw=rw;
   ch=LightweightCharts.createChart($('#cv'),{autoSize:true,crosshair:{mode:LightweightCharts.CrosshairMode.Normal},layout:{textColor:'#17211c'},grid:{vertLines:{color:'#eef2ef'},horzLines:{color:'#eef2ef'}},rightPriceScale:{scaleMargins:{top:.05,bottom:.25}}});
@@ -145,7 +146,7 @@ document.onkeydown=e=>{if(!$('#m').classList.contains('on'))return;
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 $('#cmp').onclick=()=>{const b=$('#cb');b.style.display=b.style.display==='none'?'block':'none'};
 $('#go').onclick=()=>{
-  const sc=f==='tight'?'tight':'patti',k=sc==='tight'?'tf':'pf';
+  const sc=['tight','patti','base'].includes(f)?f:'patti',k={tight:'tf',patti:'pf',base:'bf'}[sc];
   const sy=[...new Set($('#ta').value.toUpperCase().split(/[\s,]+/).map(x=>x.replace('NSE:','')).filter(Boolean))];
   const M=Object.fromEntries(D.stocks.map(s=>[s.sym,s])),miss=sy.filter(x=>!M[x]||!M[x][sc]);
   const extra=D.stocks.filter(s=>s[sc]&&!sy.includes(s.sym)).map(s=>s.sym);
