@@ -47,7 +47,7 @@ tr:hover td{background:var(--gl)}
 <main>
 <div id="health"></div>
 <div id="chips"></div>
-<div class="bar"><span id="cnt"></span><span><button class="cp" id="cmp">Compare list</button> <button class="cp" id="copy">Copy tickers</button></span></div>
+<div class="bar"><span id="cnt"></span><span><button class="cp" id="cmp">Compare list</button> <button class="cp" id="csv">Copy data</button> <button class="cp" id="copy">Copy tickers</button></span></div>
 <div id="cb" style="display:none;margin-bottom:10px"><textarea id="ta" rows="3" style="width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px" placeholder="Paste tickers from screeningmantis / Chartink, e.g. NSE:ABC,NSE:XYZ"></textarea><button class="cp" id="go">Check against selected scanner</button><div id="out" class="note"></div></div>
 <div class="wrap"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
 <div class="bar"><button class="cp" id="more">Show more stocks</button></div>
@@ -125,4 +125,7 @@ $('#go').onclick=()=>{
   $('#out').innerHTML=`<b>${sy.length-miss.length}/${sy.length}</b> of your list are in our ${N[sc]} scan.<br>`+
     miss.map(x=>`✗ <b>${x}</b>: ${M[x]?'fails '+M[x][k].join(', ')+` (${M[x].bars} bars, close ${M[x].c}, 250d high ${M[x].h250})`:(D.excluded[x]||'not found in NSE EQ/BE data (wrong symbol?)')}`).join('<br>')+
     `<br><br><b>In ours but not in your list (${extra.length}):</b> ${extra.join(', ')||'none'}`};
+$('#csv').onclick=e=>{const c=['sym','c','chg','rsi','vx','gap','hi52','e20p','cross','st2','rs','bog','bov','bod','mc','bars'];
+  navigator.clipboard.writeText([c.join('\t'),...view.map(s=>c.map(k=>s[k]??'').join('\t'))].join('\n'));
+  e.target.textContent='Copied '+view.length;setTimeout(()=>e.target.textContent='Copy data',1500)};
 </script></body></html>
