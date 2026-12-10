@@ -123,6 +123,68 @@ def sector_map():
     return m
 
 
+YCACHE, YBUDGET = "data/sectors_yahoo.json", 200   # Yahoo lookups per run (most liquid stocks first)
+
+
+def nse_style(sec, ind):
+    """Map a Yahoo sector/industry to the closest NSE-style sector name (approximate)."""
+    ind = (ind or "").lower()
+    has = lambda *w: any(x in ind for x in w)
+    if sec == "Technology": return "Information Technology"
+    if sec == "Healthcare": return "Healthcare"
+    if sec == "Financial Services": return "Financial Services"
+    if sec == "Industrials": return "Services" if has("airline", "logistic", "freight", "staffing", "shipping", "marine", "railroad", "trucking", "airport", "consulting", "rental", "waste") else "Construction" if has("engineering", "construction") else "Capital Goods"
+    if sec == "Basic Materials":
+        if has("steel", "aluminum", "copper", "gold", "silver", "metal", "coal"): return "Metals & Mining"
+        if has("building materials"): return "Construction Materials"
+        if has("paper", "lumber"): return "Forest Materials"
+        return "Chemicals"
+    if sec == "Consumer Cyclical":
+        if has("auto"): return "Automobile and Auto Components"
+        if has("apparel", "textile", "footwear", "luxury"): return "Textiles"
+        if has("residential construction"): return "Realty"
+        if has("furnishings", "appliances", "leisure"): return "Consumer Durables"
+        return "Consumer Services"
+    if sec == "Consumer Defensive": return "Consumer Services" if has("education", "discount stores", "grocery") else "Fast Moving Consumer Goods"
+    if sec == "Energy": return "Oil Gas & Consumable Fuels"
+    if sec == "Utilities": return "Power"
+    if sec == "Real Estate": return "Realty"
+    if sec == "Communication Services": return "Telecommunication" if has("telecom") else "Media Entertainment & Publication"
+    return None
+
+
+def yahoo_fill(symbols):
+    """Sector for stocks NSE's lists don't cover, from Yahoo Finance. Cached; a limited batch per run so it fills over a few runs."""
+    cache = json.load(open(YCACHE)) if os.path.exists(YCACHE) else {}
+    todo = [x for x in symbols if x not in cache][:YBUDGET]
+    if todo:
+        try:
+            try:
+                import yfinance as yf
+            except ImportError:
+                import subprocess
+                subprocess.run([sys.executable, "-m", "pip", "install", "-q", "yfinance"], check=False)
+                import yfinance as yf
+        except Exception as ex:
+            print("yfinance unavailable:", str(ex)[:100])
+            return cache
+        fails = 0
+        for x in todo:
+            try:
+                info = yf.Ticker(x + ".NS").get_info() or {}
+                cache[x] = [info.get("sector"), info.get("industry")]
+                fails = 0
+            except Exception as ex:
+                fails += 1
+                if fails >= 8:
+                    print("Yahoo is not answering, stopping for this run:", str(ex)[:100])
+                    break
+            time.sleep(0.3)
+        json.dump(cache, open(YCACHE, "w"))
+    print("yahoo sectors cached:", sum(1 for v in cache.values() if v[0]), "| still to look up:", len([x for x in symbols if x not in cache]))
+    return cache
+
+
 def equity_symbols():
     """NSE equity list; keep ISINs starting INE (shares). ETFs/funds are INF and drop out."""
     try:
@@ -263,6 +325,11 @@ def run(h):
     big, bigd = mv.min().where(use_min, mv.max()) * 100, mv.idxmin().where(use_min, mv.idxmax())
 
     sm = sector_map()
+    need = [x for x in (v50 * C).iloc[-1].sort_values(ascending=False).index if not (sm.get(x) or {}).get("s")]
+    yc = yahoo_fill(need)
+    for x in need:
+        if yc.get(x) and yc[x][0]:
+            sm.setdefault(x, {"s": None, "g": []})["s"] = nse_style(*yc[x]) or yc[x][0]
     df = pd.DataFrame({
         "c": l1(C), "chg": (l1(C) / l1(P) - 1) * 100, "rsi": l1(rsi), "rsi_ma": l1(rsima),
         "vx": l1(V / v9), "gap": (l1(O) / l1(P) - 1) * 100, "hi52": (l1(C) / l1(hi250) - 1) * 100,
