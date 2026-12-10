@@ -14,6 +14,7 @@ GROUPS = {"PSU Bank": "ind_niftypsubanklist", "Private Bank": "ind_niftyprivateb
           "Oil & Gas": "ind_niftyoilgaslist", "Consumer Durables": "ind_niftyconsumerdurableslist",
           "PSE (govt companies)": "ind_niftypselist", "Energy": "ind_niftyenergylist",
           "Infrastructure": "ind_niftyinfralist", "Defence": "ind_niftyindiadefencelist"}
+VD = dict(green=50, red=35, days=5)   # breadth verdict: green if 20-EMA breadth >= 50% and rising; red if < 35% and falling (or more 52w lows than highs)
 SECJ, SECCSV = "data/sectors.json", "sectors.csv"   # sectors.csv (optional): symbol,sector[,group] overrides everything
 UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/"}
 URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{}.csv"
@@ -324,6 +325,17 @@ def run(h):
     use_min = mv.min().abs() > mv.max()
     big, bigd = mv.min().where(use_min, mv.max()) * 100, mv.idxmin().where(use_min, mv.idxmax())
 
+    # pivot (breakout level) and base low for the chart: base stocks use the base peak, others the 60-day high
+    H60, L60 = Hi.iloc[-60:].to_numpy(float), L.iloc[-60:].to_numpy(float)
+    with np.errstate(all="ignore"):
+        k6 = np.where(np.isnan(H60), -np.inf, H60).argmax(axis=0)
+        pv6 = H60[k6, np.arange(H60.shape[1])]
+        nn = np.maximum(H60.shape[0] - 1 - k6, 10)
+        lm = np.arange(H60.shape[0])[:, None] >= (H60.shape[0] - 1 - nn)[None, :]
+        sl6 = np.where(lm & ~np.isnan(L60), L60, np.inf).min(axis=0)
+    pv = pd.Series(pv6, index=C.columns)
+    sl = pd.Series(np.where(np.isinf(sl6), np.nan, sl6), index=C.columns)
+    pv, sl = pv.where(~base, Hpk), sl.where(~base | depth.isna(), Hpk * (1 - depth))
     sm = sector_map()
     need = [x for x in (v50 * C).iloc[-1].sort_values(ascending=False).index if not (sm.get(x) or {}).get("s")]
     yc = yahoo_fill(need)
@@ -338,7 +350,7 @@ def run(h):
         "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
         "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "base": base, "bf": bf, "ru": runup * 100, "bdy": dsp, "bdp": depth * 100,
         "pk": (l1(C) / Hpk - 1) * 100, "mc": mc,
-        "to": l1(v50 * C) / 1e7, "a50": l1(C > e[50]), "a200": l1(C > e[200]).where(~young),
+        "to": l1(v50 * C) / 1e7, "pv": pv, "sl": sl, "a50": l1(C > e[50]), "a200": l1(C > e[200]).where(~young),
         "r1m": (l1(C) / C.iloc[-22] - 1) * 100, "sec": pd.Series([sm.get(x, {}).get("s") for x in C.columns], index=C.columns),
         "grp": pd.Series([sm.get(x, {}).get("g", []) for x in C.columns], index=C.columns), "e200": l1(e[200]), "adj": m.iloc[0], "mdd": big, "mdt": bigd, "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
     })
@@ -352,6 +364,27 @@ def run(h):
     health = [{"k": k, "v": round(x.iloc[-1], 1), "d": round(x.iloc[-1] - x.iloc[-2], 1),
                "h": x.iloc[-120:].round(1).ffill().fillna(0).tolist()} for k, x in M.items()]
 
+    # market breadth: last 120 days, for all stocks and for liquid stocks (avg turnover >= 5 Cr)
+    LQ = (v50 * C >= 5e7) & C.notna()
+    Tn, Pn = hist_of(TC), hist_of(PC)
+    Bn = bh.reindex(C.index).fillna(False).astype(bool)
+    hi52, lo52 = Hi.rolling(250, min_periods=120).max(), L.rolling(250, min_periods=120).min()
+
+    def bcount(U):
+        f = lambda m: (m & U).sum(axis=1).astype(int)
+        cnt = {"n": U.sum(axis=1).astype(int), "a20": f(C > e[20]), "a50": f(C > e[50]), "a200": f((C > e[200]) & ~young),
+               "adv": f(d > 0), "dec": f(d < 0), "nh": f(Hi >= hi52), "nl": f(L <= lo52), "rsi60": f(rsi > 60),
+               "brk": f(brk > 0), "tight": f(Tn), "patti": f(Pn), "base": f(Bn)}
+        p = cnt["a20"] / cnt["n"].replace(0, np.nan) * 100
+        g = (p >= VD["green"]) & (p > p.shift(VD["days"])) & (cnt["nh"] > cnt["nl"])
+        rd = ((p < VD["red"]) & (p < p.shift(VD["days"]))) | (cnt["nl"] > cnt["nh"])
+        cnt["v"] = pd.Series(np.where(g, "G", np.where(rd, "R", "Y")), index=C.index)
+        return {k: x.iloc[-120:].tolist() for k, x in cnt.items()}
+    ret = C.pct_change().clip(-.25, .25).where(LQ.shift(1, fill_value=False))
+    ew = (1 + ret.mean(axis=1).fillna(0)).iloc[-250:].cumprod() * 100
+    breadth = {"dates": C.index[-120:].tolist(), "all": bcount(C.notna()), "liq": bcount(LQ),
+               "ew": ew.round(2).tolist(), "ewd": ew.index.tolist()}
+
     os.makedirs(f"{OUT}/charts", exist_ok=True)
     idx = C.index[-260:].tolist()
     for sym in df["sym"]:
@@ -360,7 +393,7 @@ def run(h):
         m = {k: v.index[v[sym].to_numpy()].tolist() for k, v in mk.items()}
         with open(f"{OUT}/charts/{re.sub(r'[^A-Za-z0-9_-]', '_', sym)}.json", "w") as f:
             json.dump({"r": rows, "m": m}, f, separators=(",", ":"))
-    out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health, "excluded": excl, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
+    out = {"date": C.index[-1], "mcap": os.path.exists(MCAP), "health": health, "breadth": breadth, "excluded": excl, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
            "stocks": json.loads(df.to_json(orient="records"))}
     with open(f"{OUT}/data.json", "w") as f:
         json.dump(out, f, separators=(",", ":"))
