@@ -83,6 +83,10 @@ th.t{z-index:3}tbody tr:hover td.t{background:var(--tint)}
 #cv{flex:1;min-height:280px}#rv{height:120px;border-top:1px solid var(--line)}
 #nav{display:flex;gap:10px;align-items:center;justify-content:center;padding:10px;border-top:1px solid var(--line);background:var(--card)}
 #nav button{flex:1;max-width:240px;padding:12px;font-size:15px;justify-content:center}#pos{min-width:80px;text-align:center;color:var(--mut)}
+#sy::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:7px;background:var(--mut);opacity:.5}
+#sy[data-s=ok]::after{background:var(--up);opacity:1}#sy[data-s=busy]::after{background:var(--gold);opacity:1}#sy[data-s=err]::after{background:var(--dn);opacity:1}
+#syp{position:fixed;top:66px;right:clamp(12px,3vw,32px);width:min(370px,calc(100vw - 24px));padding:16px 18px;z-index:40}
+#syp input{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:13px Inter,sans-serif;outline:0}
 @media(max-width:700px){#date{display:none}.brand{font-size:18px}}
 </style></head>
 <body>
@@ -90,9 +94,16 @@ th.t{z-index:3}tbody tr:hover td.t{background:var(--tint)}
 <div class="brand"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="var(--brand)"/><g fill="var(--bink)"><rect x="6" y="14" width="5" height="9" rx="1"/><rect x="13.5" y="9" width="5" height="11" rx="1"/><rect x="21" y="5" width="5" height="12" rx="1"/></g></svg><span>EOD <em>Scanner</em></span></div>
 <input id="q" type="search" placeholder="Search symbol">
 <span id="date"></span>
+<button class="btn" id="sy" data-s="off" aria-label="Sync watchlists">☁ Sync</button>
 <button class="btn" id="th" aria-label="Toggle theme">Theme</button>
 <a class="btn pri" id="run" target="_blank" rel="noopener">Run scan</a>
 </header>
+<div id="syp" class="card" style="display:none"><b style="font:600 16px Fraunces,Georgia,serif">Sync watchlists</b>
+<p class="note">Keeps lists A, B and C the same on all your devices through a private GitHub Gist. Your token stays in this browser only.</p>
+<input id="gtk" type="password" placeholder="Paste GitHub token (classic, with the gist permission)" autocomplete="off">
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><button class="btn pri" id="gcon">Connect</button><button class="btn" id="gnow">Sync now</button><button class="btn" id="gdis">Disconnect</button></div>
+<div id="sys" class="note"></div>
+<a class="note" href="https://github.com/settings/tokens/new?scopes=gist&description=EOD%20Scanner%20sync" target="_blank" rel="noopener">Create a token (tick only "gist")</a></div>
 <main>
 <div id="health" class="card"></div>
 <div class="seg" id="vt"><button class="on" data-v="s">Stocks</button><button data-v="w">Watchlist <span id="wn"></span></button><button data-v="c">Sectors</button><button data-v="b">Breadth</button></div>
@@ -142,7 +153,7 @@ let D,f='patti',q='',sk='chg',sd=-1,lim=100,view=[],wl={},liq=0,wf='',ci=-1,ctk=
 try{wl=JSON.parse(localStorage.getItem('wl')||'{}')}catch(e){}
 try{const p=JSON.parse(localStorage.getItem('prefs')||'{}');if(p.f&&N[p.f])f=p.f;liq=p.liq||0}catch(e){}
 const sp=()=>{try{localStorage.setItem('prefs',JSON.stringify({f,liq}))}catch(e){}};
-const tw=w=>{const[y,l]=w.split('|');let v=wl[y]||'';v=v.includes(l)?v.replace(l,''):v+l;wl[y]=v;try{localStorage.setItem('wl',JSON.stringify(wl))}catch(x){}};
+const tw=w=>{const[y,l]=w.split('|');let v=wl[y]||'';v=v.includes(l)?v.replace(l,''):v+l;wl[y]=v;wlt[y]=Date.now();saveWl();schedPush()};
 const n=(x,d=1)=>x==null?'–':x.toFixed(d),pp=(x,d=1)=>x==null?'–':x.toFixed(d)+'%',cl=x=>x==null?'':x>0?'up':x<0?'dn':'';
 const rch=x=>x==null?'':`<span class="r ${x>=80?'h':x<50?'l':'m'}">${x}</span>`;
 const spark=h=>{if(!h||h.length<2)return'';const lo=Math.min(...h),hi=Math.max(...h),r=(hi-lo)||1;
@@ -321,5 +332,35 @@ document.onkeydown=e=>{if(!$('#m').classList.contains('on'))return;
   if(e.key==='Escape')closeM();
   else if(e.key==='ArrowRight'||e.key==='ArrowDown'){e.preventDefault();go(1)}
   else if(e.key==='ArrowLeft'||e.key==='ArrowUp'){e.preventDefault();go(-1)}};
+/* ---------- watchlist sync (private GitHub Gist) ---------- */
+let wlt={},gt='',gid='',spt=null,slast=0;
+try{wlt=JSON.parse(localStorage.getItem('wlt')||'{}');gt=localStorage.getItem('gtok')||'';gid=localStorage.getItem('gid')||''}catch(e){}
+const GF='eod-watchlist.json';
+function saveWl(){try{localStorage.setItem('wl',JSON.stringify(wl));localStorage.setItem('wlt',JSON.stringify(wlt))}catch(e){}}
+function setS(s,m){$('#sy').dataset.s=s;$('#sy').title=m||'';$('#sys').textContent=m||''}
+async function gapi(path,opt={}){const r=await fetch('https://api.github.com'+path,{...opt,headers:{Authorization:'Bearer '+gt,Accept:'application/vnd.github+json','Content-Type':'application/json'}});
+  if(r.status===401)throw new Error('Token rejected: it needs the "gist" permission');if(r.status===404)throw new Error('404');if(!r.ok)throw new Error('GitHub error '+r.status);return r.json()}
+const pack=()=>JSON.stringify({v:1,wl:Object.fromEntries(Object.keys(wlt).map(k=>[k,{l:wl[k]||'',t:wlt[k]}]))});
+function mergeR(rw){let ch=false;Object.entries(rw||{}).forEach(([k,e])=>{if((e.t||0)>(wlt[k]||0)){wl[k]=e.l||'';wlt[k]=e.t;ch=true}});
+  if(ch){saveWl();updWn();if(D)render();if($('#m').classList.contains('on'))mw()}}
+async function findGist(){for(let p=1;p<=3;p++){const l=await gapi('/gists?per_page=100&page='+p);const g=l.find(x=>x.files&&x.files[GF]);if(g)return g.id;if(l.length<100)break}return ''}
+async function syncNow(pushToo=true){if(!gt)return;setS('busy','Syncing…');
+  try{
+    if(!gid){gid=await findGist();if(!gid){const g=await gapi('/gists',{method:'POST',body:JSON.stringify({description:'EOD Scanner watchlist sync',public:false,files:{[GF]:{content:pack()}}})});gid=g.id}localStorage.setItem('gid',gid)}
+    try{const g=await gapi('/gists/'+gid),f=g.files[GF];let j={};try{j=JSON.parse((f&&f.content)||'{}')}catch(e){}mergeR(j.wl)}
+    catch(e){if(e.message==='404'){gid='';localStorage.removeItem('gid');return syncNow(pushToo)}throw e}
+    if(pushToo)await gapi('/gists/'+gid,{method:'PATCH',body:JSON.stringify({files:{[GF]:{content:pack()}}})});
+    slast=Date.now();setS('ok','Synced '+new Date(slast).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}));
+  }catch(e){setS('err',e.message==='Failed to fetch'?'Offline: will retry':e.message)}}
+function schedPush(){if(!gt)return;setS('busy','Saving…');clearTimeout(spt);spt=setTimeout(()=>{spt=null;syncNow(true)},2500)}
+$('#sy').onclick=e=>{e.stopPropagation();const p=$('#syp');p.style.display=p.style.display==='none'?'block':'none';if(gt)setS($('#sy').dataset.s==='off'?'ok':$('#sy').dataset.s,$('#sys').textContent||'Connected')};
+document.addEventListener('click',e=>{if(!$('#syp').contains(e.target))$('#syp').style.display='none'});
+$('#gcon').onclick=()=>{const v=$('#gtk').value.trim();if(!v){setS('err','Paste your token first');return}
+  gt=v;try{localStorage.setItem('gtok',gt)}catch(e){}$('#gtk').value='';
+  Object.keys(wl).forEach(k=>{if(wl[k]&&!wlt[k])wlt[k]=Date.now()});saveWl();syncNow(true)};
+$('#gnow').onclick=()=>{if(!gt){setS('err','Connect first');return}syncNow(true)};
+$('#gdis').onclick=()=>{gt='';gid='';try{localStorage.removeItem('gtok');localStorage.removeItem('gid')}catch(e){}setS('off','Disconnected. Lists stay on this device.')};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&gt&&!spt&&Date.now()-slast>30000)syncNow(false)});
+if(gt)syncNow(false);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script></body></html>
