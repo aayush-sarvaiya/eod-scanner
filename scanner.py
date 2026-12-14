@@ -216,10 +216,30 @@ def run(h):
     if eq:
         excl.update({x: "not a regular share in NSE's equity list (ETF/fund, or list out of date)" for x in ok.index if x not in eq and nb[x] >= 25})
     C, O, Hi, L, V, P = (x.loc[:, ok] for x in (C, O, Hi, L, V, P))
-    # back-adjust for splits/bonus/demergers: NSE's PREV_CLOSE is adjusted on the ex-date
-    f = P / C.shift(1)
-    f = f.where((f - 1).abs() > .03, 1).where((f > .1) & (f < 10), 1).fillna(1)
+    # back-adjust for splits / bonus / demergers.
+    # 1) if NSE adjusted its PREV_CLOSE on the ex-date, use that;
+    # 2) otherwise spot the event from the prices: a one-day drop of more than ~22% is not possible under NSE circuit limits,
+    #    so it is a corporate action (snapped to the nearest common split/bonus ratio when one is close).
+    #    Rises are only treated as reverse splits when they match 2x, 3x, 4x, 5x, 6x, 8x or 10x and volume dries up.
+    fn = P / C.shift(1)
+    fn = fn.where((fn - 1).abs() > .03, 1).where((fn > .1) & (fn < 10), 1).fillna(1)
+    ratio = C / C.shift(1)
+    vr = V / V.shift(1).rolling(5, min_periods=3).mean()
+    ext = (((ratio < .78) | ((ratio > 1.28) & (vr < .8))) & (fn == 1)).to_numpy()
+    f2 = np.ones(ratio.shape)
+    ti, si = np.nonzero(ext)
+    if len(ti):
+        STD = np.array([1/2, 1/3, 1/4, 1/5, 1/6, 1/8, 1/10, 2/3, 3/4, 2/5, 3/5, 2, 3, 4, 5, 6, 8, 10])
+        r = ratio.to_numpy()[ti, si]
+        k = np.abs(r[:, None] / STD[None, :] - 1)
+        bi = k.argmin(axis=1)
+        near = k[np.arange(len(r)), bi] < .04
+        f2[ti, si] = np.where(near, STD[bi], np.where(r < 1, r, 1.0))   # un-snapped rises are left alone
+    f = fn.where(fn != 1, pd.DataFrame(f2, index=C.index, columns=C.columns))
     f.loc[:, (f != 1).sum() > 6] = 1   # more than 6 'events' in the window = bad data, don't adjust
+    nadj = (f != 1).sum().astype(int)
+    print("price adjustments:", int(nadj.sum()), "events on", int((nadj > 0).sum()), "stocks",
+          "| via NSE previous close:", int((fn != 1).to_numpy().sum()), "| from price gaps:", int((f2 != 1).sum()))
     m = f.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1)
     O, Hi, L, C, P = (x * m for x in (O, Hi, L, C, P))
     V = V / m
@@ -350,7 +370,7 @@ def run(h):
         "rs": l1(rank), "rs30": hist_rank[0], "rs15": hist_rank[1], "rs5": hist_rank[2],
         "rsm": (r63 - r63.median()) * 100, "st2": st2, "bo": bo, "tight": tight, "patti": patti, "tf": tf, "pf": pf, "base": base, "bf": bf, "ru": runup * 100, "bdy": dsp, "bdp": depth * 100,
         "pk": (l1(C) / Hpk - 1) * 100, "mc": mc,
-        "to": l1(v50 * C) / 1e7, "pv": pv, "sl": sl, "a50": l1(C > e[50]), "a200": l1(C > e[200]).where(~young),
+        "to": l1(v50 * C) / 1e7, "nadj": nadj, "pv": pv, "sl": sl, "a50": l1(C > e[50]), "a200": l1(C > e[200]).where(~young),
         "r1m": (l1(C) / C.iloc[-22] - 1) * 100, "sec": pd.Series([sm.get(x, {}).get("s") for x in C.columns], index=C.columns),
         "grp": pd.Series([sm.get(x, {}).get("g", []) for x in C.columns], index=C.columns), "e200": l1(e[200]), "adj": m.iloc[0], "mdd": big, "mdt": bigd, "bars": nb.reindex(C.columns), "h250": l1(hi250), "bog": bg, "bov": bv, "bod": bd,
     })
