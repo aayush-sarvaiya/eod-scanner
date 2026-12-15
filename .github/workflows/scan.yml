@@ -2,7 +2,7 @@ name: scan
 on:
   schedule:
     # Every 10 minutes from 4:30 PM to 7:50 PM IST, weekdays
-    - cron: "*/10 11-13 * * 1-5"
+    - cron: "*/10 14-18 * * 1-5"
   workflow_dispatch:
 permissions:
   contents: read
