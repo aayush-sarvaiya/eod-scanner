@@ -1,12 +1,8 @@
 name: scan
 on:
   schedule:
-    # GitHub cron uses UTC (IST minus 5h30). Weekdays only. These are the IST times in brackets.
-    - cron: "17 11 * * 1-5"   # 4:47 PM IST
-    - cron: "47 11 * * 1-5"   # 5:17 PM IST
-    - cron: "7 12 * * 1-5"    # 5:37 PM IST
-    - cron: "37 12 * * 1-5"   # 6:07 PM IST
-    - cron: "7 14 * * 1-5"    # 7:37 PM IST
+    # Every 10 minutes from 4:30 PM to 7:50 PM IST, weekdays
+    - cron: "*/10 11-13 * * 1-5"
   workflow_dispatch:
 permissions:
   contents: read
