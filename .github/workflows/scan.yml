@@ -1,8 +1,10 @@
 name: scan
 on:
   schedule:
-    # Every 10 minutes from 4:30 PM to 7:50 PM IST, weekdays
-    - cron: "*/10 14-18 * * 1-5"
+    # GitHub cron is UTC (IST = UTC + 5:30). Weekdays, every 15 minutes from 4:37 PM to 7:52 PM IST.
+    # Off-peak minutes on purpose (GitHub is busiest at :00 and :30).
+    - cron: "7,22,37,52 11-13 * * 1-5"   # 4:37 PM - 7:22 PM IST
+    - cron: "7,22 14 * * 1-5"            # 7:37 PM and 7:52 PM IST
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,21 +16,31 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      fresh: ${{ steps.scan.outputs.fresh }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install pandas numpy requests
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: data
           key: hist-${{ github.run_id }}
           restore-keys: hist-
-      - run: python scanner.py
-      - uses: actions/upload-pages-artifact@v3
+      - id: scan
+        run: python scanner.py
+      - if: steps.scan.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: hist-${{ github.run_id }}
+      - if: steps.scan.outputs.fresh == 'true'
+        uses: actions/upload-pages-artifact@v3
         with: { path: site }
   deploy:
     needs: build
+    if: needs.build.outputs.fresh == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
