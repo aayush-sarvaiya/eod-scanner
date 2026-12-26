@@ -516,6 +516,17 @@ def t3_run(h):
                          "med": round(float(np.median(v)), 2), "lo": round(float(np.percentile(v, 25)), 2),
                          "hi": round(float(np.percentile(v, 75)), 2)})
 
+    # typical 3-day path: similar days compared with all past days
+    R = np.c_[fwd[1], fwd[2], fwd[3]]
+    def path(a):
+        if np.abs(a).max() <= .75: return "Sideways"
+        if a[0] < -.25 and a[2] > 0: return "Dip, then recovery"
+        if a[0] > .25 and a[2] < 0: return "Pop, then fade"
+        return "Up" if a[2] > 0 else "Down"
+    sim, usual = [path(R[i]) for i in days], [path(R[i]) for i in range(N - 3)]
+    paths = sorted(({"p": p, "n": sim.count(p), "u": round(usual.count(p) / len(usual) * 100)}
+                    for p in ["Up", "Down", "Dip, then recovery", "Pop, then fade", "Sideways"]), key=lambda x: -x["n"])
+
     # walk-forward test: replay every past day using only what was known then
     calls = []
     for s in range(MIN_PAST, N - 3):
@@ -530,7 +541,7 @@ def t3_run(h):
             "bear": len(side(-1)), "bearAvg": avg(side(-1)), "allAvg": avg(list(fwd[3][MIN_PAST:N - 3]))}
 
     out = {"date": F.index[-1], "from": F.index[0], "n": N, "signal": signal(horizons[2]["up"], horizons[2]["base"]),
-           "h": horizons, "a20": round(A[t]), "a20next": round(float(np.median(A[[i + 3 for i in days]]))),
+           "h": horizons, "paths": paths, "k": len(days), "a20": round(A[t]), "a20next": round(float(np.median(A[[i + 3 for i in days]]))),
            "test": test,
            "days": [{"date": F.index[i], "r": [round(float(fwd[k][i]), 2) for k in (1, 2, 3)]} for i in days[:10]]}
     json.dump(out, open(T3_OUT, "w"))
@@ -538,10 +549,10 @@ def t3_run(h):
 
 
 T3_JS = r"""
-fetch('t3a.json').then(r=>r.json()).then(d=>{
+fetch('t3a.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
   const box=document.createElement('section');
-  box.style.cssText='background:#fff;border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:12px;overflow-x:auto';
-  document.querySelector('#health').after(box);
+  box.className='card';box.style.cssText='padding:16px 18px;margin-bottom:14px;overflow-x:auto';
+  (document.querySelector('#vb')||document.querySelector('#health')).after(box);
   if(d.error){box.textContent='T3A: '+d.error;return}
   const pc=x=>`<span class="${x>0?'up':x<0?'dn':''}">${x==null?'–':(x>0?'+':'')+x+'%'}</span>`;
   const table=(head,rows)=>`<table style="margin-top:8px"><tr>${head.map(h=>`<td><b>${h}</b></td>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
@@ -549,6 +560,9 @@ fetch('t3a.json').then(r=>r.json()).then(d=>{
   box.innerHTML=`<b style="font-size:16px">T3A, next 3 days: ${label}</b>
   <div class="note">Based on the 25 past days most like ${d.date} (history from ${d.from}). Returns are for an equal-weighted basket of liquid stocks, not Nifty.</div>
   ${table(['Horizon','Closed up','Usual','Median','Middle half'],d.h.map(h=>[`T+${h.d}`,h.up+'%',h.base+'%',pc(h.med),`${pc(h.lo)} to ${pc(h.hi)}`]))}
+  <div style="margin-top:14px"><b>Most common path: ${d.paths[0].p} (${d.paths[0].n} of ${d.k} days)</b></div>
+  ${table(['Path over 3 days','Similar days','Share','Usual share'],d.paths.map(x=>[x.p,x.n,Math.round(x.n/d.k*100)+'%',x.u+'%']))}
+  <div class="note">Sideways means never more than 0.75% from the start on any of the 3 closes. A path matters only if its share is well above its usual share.</div>
   <div class="note">Stocks above 20 EMA: ${d.a20}% now, median ${d.a20next}% three days after similar setups.</div>
   <div class="note">Replay of ${t.days} past days (average 3-day return): up calls ${pc(t.bullAvg)} (${t.bull} days), down calls ${pc(t.bearAvg)} (${t.bear} days), all days ${pc(t.allAvg)}. Trust the signal only if up calls beat all days and down calls trail them.</div>
   <details><summary>10 closest past days</summary>${table(['Date','T+1','T+2','T+3'],d.days.map(x=>[x.date,...x.r.map(pc)]))}</details>`;
