@@ -1,7 +1,6 @@
 """NSE EOD scanner: fetch Bhavcopy -> indicators -> scans -> site/data.json + site/charts/*.json"""
 import os, re, io, sys, json, time, datetime as dt
 import numpy as np, pandas as pd, requests
-from zoneinfo import ZoneInfo
 
 HIST, MCAP, OUT = "data/history3.csv.gz", "mcap.csv", "site"   # mcap.csv: symbol,mcap_cr (optional)
 KEEP_DAYS = 830   # ~2.3 years: lets the 200 EMA settle properly
@@ -20,28 +19,6 @@ SECJ, SECCSV = "data/sectors.json", "sectors.csv"   # sectors.csv (optional): sy
 UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/"}
 URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{}.csv"
 COLS = ["date", "symbol", "open", "high", "low", "close", "prev", "vol"]
-
-
-def live_date():
-    """Data date of the dashboard that is currently published on GitHub Pages (None if unknown)."""
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
-    if "/" not in repo:
-        return None
-    owner, name = repo.split("/", 1)
-    try:
-        r = requests.get(f"https://{owner.lower()}.github.io/{name}/data.json?nc={int(time.time())}", timeout=20)
-        if r.status_code == 200:
-            return str(r.json().get("date"))
-    except Exception:
-        pass
-    return None
-
-
-def set_output(k, v):
-    p = os.environ.get("GITHUB_OUTPUT")   # GitHub Actions step output
-    if p:
-        with open(p, "a") as f:
-            f.write(f"{k}={v}\n")
 
 
 class Blocked(Exception):
@@ -70,7 +47,7 @@ def fetch_day(d):
 def update():
     os.makedirs("data", exist_ok=True)
     hist = pd.read_csv(HIST) if os.path.exists(HIST) else pd.DataFrame(columns=COLS)
-    today = dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()   # India date, not the runner's UTC date
+    today = dt.date.today()
     d = (dt.date.fromisoformat(hist["date"].max()) + dt.timedelta(days=1)) if len(hist) else today - dt.timedelta(days=800)
     new, fails = [], 0
     while d <= today:
@@ -82,20 +59,13 @@ def update():
                 fails += 1
                 print(d, "FAILED:", ex, flush=True)
                 if fails >= 5:
-                    msg = "NSE is not reachable from this server (5 failures in a row): " + str(ex)
-                    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-                        print("::warning::" + msg + " - will retry on the next scheduled run")
-                        set_output("fresh", "false")
-                        set_output("save", "false")
-                        sys.exit(0)
-                    sys.exit(msg)
+                    sys.exit("NSE is not reachable from this server (5 failures in a row): " + str(ex))
                 x = None
             if x is not None:
                 new.append(x)
             print(d, "ok" if x is not None else "no file", flush=True)
             time.sleep(0.4)
         d += dt.timedelta(days=1)
-    got = len(new) > 0
     if new:
         hist = pd.concat([hist] + new)
     if not len(hist):
@@ -103,23 +73,6 @@ def update():
     hist = hist.drop_duplicates(["date", "symbol"])
     hist = hist[hist["date"] >= (today - dt.timedelta(days=KEEP_DAYS)).isoformat()]
     hist.to_csv(HIST, index=False, compression="gzip")
-    latest = str(hist["date"].max())
-    skip = None
-    manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-    if today.weekday() < 5 and latest < today.isoformat():
-        if manual:   # you pressed Run: always rebuild with the newest data available
-            print(f"::notice::Today's Bhavcopy is not out yet (or market holiday). Rebuilding with the latest data, {latest}.")
-        else:
-            skip = f"No EOD Bhavcopy for {today} yet (latest data: {latest}); market holiday or NSE has not posted it. Will retry."
-    elif os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        live = live_date()
-        if live and live >= latest:
-            skip = f"The dashboard already shows {live}; nothing new to publish."
-    if skip:   # exit cleanly: green run, no deploy. Manual runs never skip the rebuild.
-        print("::notice::" + skip)
-        set_output("fresh", "false")
-        set_output("save", "true" if got else "false")   # keep the cache if this run had to download history
-        sys.exit(0)
     return hist
 
 
@@ -259,7 +212,7 @@ def run(h):
         ok &= pd.Series(C.columns.isin(eq), index=C.columns)
     else:
         print("WARNING: equity list unavailable, ETFs not removed")
-    excl = {x: "under 25 days of history (very recent listing)" for x in ok.index[nb < 25]}
+    excl = {x: "under 25 days of history (very recent listing)" for x in ok.index[nb < 60]}
     if eq:
         excl.update({x: "not a regular share in NSE's equity list (ETF/fund, or list out of date)" for x in ok.index if x not in eq and nb[x] >= 25})
     C, O, Hi, L, V, P = (x.loc[:, ok] for x in (C, O, Hi, L, V, P))
@@ -467,7 +420,148 @@ def run(h):
     print(C.index[-1], len(df), "stocks | tight", int(tight.sum()), "| patti", int(patti.sum()))
 
 
+# ---------------- T3A: what did the next 3 days do after similar breadth? ----------------
+T3_HIST, T3_OUT = "data/t3a_daily.csv.gz", "site/t3a.json"
+YEARS, K, GAP, MIN_PAST, EDGE = 6, 25, 5, 250, 15
+
+
+def t3_update():
+    os.makedirs("data", exist_ok=True)
+    h = pd.read_csv(T3_HIST) if os.path.exists(T3_HIST) else pd.DataFrame(columns=["date", "symbol", "close", "prev", "vol"])
+    d = dt.date.fromisoformat(h["date"].max()) + dt.timedelta(1) if len(h) else dt.date.today() - dt.timedelta(365 * YEARS)
+    new = []
+    while d <= dt.date.today():
+        if d.weekday() < 5:
+            try:
+                x = fetch_day(d)
+            except Blocked as ex:
+                print("T3A download stopped at", d, ex, "- continues next run")
+                break
+            if x is not None:
+                new.append(x[["date", "symbol", "close", "prev", "vol"]])
+            time.sleep(0.3)
+        d += dt.timedelta(1)
+    if new:
+        h = pd.concat([h] + new).drop_duplicates(["date", "symbol"])
+        h.to_csv(T3_HIST, index=False, compression="gzip")
+    return h
+
+
+def t3_features(h):
+    h = h[~h["symbol"].str.contains(r"BEES|ETF|^LIQUID")]
+    W = lambda c: h.pivot(index="date", columns="symbol", values=c).sort_index()
+    raw, prev, vol = W("close"), W("prev"), W("vol")
+    r = raw / prev - 1
+    r = r.where(r.abs() < .22, 0).where(raw.notna())   # bigger gaps are splits/bonus
+    C = (1 + r.fillna(0)).cumprod().where(raw.notna())  # adjusted price index
+    liq = (raw * vol).rolling(50, min_periods=20).mean() >= 5e7
+    U = liq & C.notna()
+    n = U.sum(axis=1).replace(0, np.nan)
+    pc = lambda m: (m & U).sum(axis=1) / n * 100
+    e = lambda p: C.ewm(span=p, adjust=False, min_periods=p).mean()
+    hi, lo = C.rolling(250, min_periods=120).max(), C.rolling(250, min_periods=120).min()
+    ew = (1 + r.where(U.shift(1, fill_value=False)).mean(axis=1).fillna(0)).cumprod()
+    ad = pc(r > 0) - pc(r < 0)
+    F = pd.DataFrame({"a20": pc(C > e(20)), "a50": pc(C > e(50)), "a200": pc(C > e(200))})
+    F["a20chg"] = F["a20"].diff(5)
+    F["ad"], F["ad5"] = ad, ad.rolling(5).mean()
+    F["hl"] = pc(C >= hi) - pc(C <= lo)
+    F["ret5"] = ew.pct_change(5) * 100
+    F = F.iloc[200:].dropna()
+    return F, ew.reindex(F.index)
+
+
+def t3_nearest(X, t):
+    """Most similar earlier days: outcome already known at t, and at least GAP days apart."""
+    past = X[:t - 2]                       # last candidate is t-3
+    mu, sd = X[:t + 1].mean(0), X[:t + 1].std(0) + 1e-9   # only data known on day t
+    dist = np.sqrt(((((past - mu) - (X[t] - mu)) / sd) ** 2).mean(1))
+    pick = []
+    for i in np.argsort(dist):
+        if all(abs(i - j) >= GAP for j in pick):
+            pick.append(int(i))
+            if len(pick) == K:
+                break
+    return pick
+
+
+def t3_run(h):
+    F, ew = t3_features(h)
+    if len(F) < MIN_PAST + 20:
+        json.dump({"error": f"Only {len(F)} usable days so far. History is still downloading."}, open(T3_OUT, "w"))
+        return
+    X, E, A = F.to_numpy(float), ew.to_numpy(float), F["a20"].to_numpy(float)
+    N = len(F)
+    fwd = {k: np.r_[(E[k:] / E[:-k] - 1) * 100, [np.nan] * k] for k in (1, 2, 3)}
+    signal = lambda up, base: 1 if up - base >= EDGE else -1 if up - base <= -EDGE else 0
+
+    t, days = N - 1, t3_nearest(X, N - 1)
+    horizons = []
+    for k in (1, 2, 3):
+        v, all_ = fwd[k][days], fwd[k][:N - k]
+        horizons.append({"d": k, "up": round((v > 0).mean() * 100), "base": round((all_ > 0).mean() * 100),
+                         "med": round(float(np.median(v)), 2), "lo": round(float(np.percentile(v, 25)), 2),
+                         "hi": round(float(np.percentile(v, 75)), 2)})
+
+    # walk-forward test: replay every past day using only what was known then
+    calls = []
+    for s in range(MIN_PAST, N - 3):
+        up = (fwd[3][t3_nearest(X, s)] > 0).mean() * 100
+        base = (fwd[3][:s - 2] > 0).mean() * 100
+        sg = signal(up, base)
+        if sg:
+            calls.append((sg, fwd[3][s]))
+    side = lambda g: [y for c, y in calls if c == g]
+    avg = lambda a: round(float(np.mean(a)), 2) if a else None
+    test = {"days": N - 3 - MIN_PAST, "bull": len(side(1)), "bullAvg": avg(side(1)),
+            "bear": len(side(-1)), "bearAvg": avg(side(-1)), "allAvg": avg(list(fwd[3][MIN_PAST:N - 3]))}
+
+    out = {"date": F.index[-1], "from": F.index[0], "n": N, "signal": signal(horizons[2]["up"], horizons[2]["base"]),
+           "h": horizons, "a20": round(A[t]), "a20next": round(float(np.median(A[[i + 3 for i in days]]))),
+           "test": test,
+           "days": [{"date": F.index[i], "r": [round(float(fwd[k][i]), 2) for k in (1, 2, 3)]} for i in days[:10]]}
+    json.dump(out, open(T3_OUT, "w"))
+    print("T3A:", out["date"], "signal", out["signal"], test)
+
+
+T3_JS = r"""
+fetch('t3a.json').then(r=>r.json()).then(d=>{
+  const box=document.createElement('section');
+  box.style.cssText='background:#fff;border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:12px;overflow-x:auto';
+  document.querySelector('#health').after(box);
+  if(d.error){box.textContent='T3A: '+d.error;return}
+  const pc=x=>`<span class="${x>0?'up':x<0?'dn':''}">${x==null?'–':(x>0?'+':'')+x+'%'}</span>`;
+  const table=(head,rows)=>`<table style="margin-top:8px"><tr>${head.map(h=>`<td><b>${h}</b></td>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+  const t=d.test, label={1:'Tilted up','0':'No clear edge','-1':'Tilted down'}[d.signal];
+  box.innerHTML=`<b style="font-size:16px">T3A, next 3 days: ${label}</b>
+  <div class="note">Based on the 25 past days most like ${d.date} (history from ${d.from}). Returns are for an equal-weighted basket of liquid stocks, not Nifty.</div>
+  ${table(['Horizon','Closed up','Usual','Median','Middle half'],d.h.map(h=>[`T+${h.d}`,h.up+'%',h.base+'%',pc(h.med),`${pc(h.lo)} to ${pc(h.hi)}`]))}
+  <div class="note">Stocks above 20 EMA: ${d.a20}% now, median ${d.a20next}% three days after similar setups.</div>
+  <div class="note">Replay of ${t.days} past days (average 3-day return): up calls ${pc(t.bullAvg)} (${t.bull} days), down calls ${pc(t.bearAvg)} (${t.bear} days), all days ${pc(t.allAvg)}. Trust the signal only if up calls beat all days and down calls trail them.</div>
+  <details><summary>10 closest past days</summary>${table(['Date','T+1','T+2','T+3'],d.days.map(x=>[x.date,...x.r.map(pc)]))}</details>`;
+}).catch(()=>{});
+"""
+
+
+def t3a(fetch=True):
+    os.makedirs(OUT, exist_ok=True)
+    h = t3_update() if fetch else pd.read_csv(T3_HIST)
+    t3_run(h)
+    with open(f"{OUT}/t3a.js", "w", encoding="utf-8") as f:
+        f.write(T3_JS)
+    page = f"{OUT}/index.html"
+    if os.path.exists(page):   # adds the panel to the page if it isn't there yet
+        html = open(page, encoding="utf-8").read()
+        if "t3a.js" not in html:
+            open(page, "w", encoding="utf-8").write(html.replace("</body>", '<script src="t3a.js"></script></body>'))
+    else:
+        print("T3A: site/index.html not found, panel not added")
+
+
 if __name__ == "__main__":
-    run(pd.read_csv(HIST) if "--no-fetch" in sys.argv else update())
-    set_output("fresh", "true")
-    set_output("save", "true")
+    fetch = "--no-fetch" not in sys.argv
+    run(update() if fetch else pd.read_csv(HIST))
+    try:
+        t3a(fetch)
+    except Exception as ex:   # T3A must never stop the main scanner
+        print("T3A failed:", repr(ex))
