@@ -430,6 +430,7 @@ def run(h):
 
 # ---------------- T3A: what did the next 3 days do after similar breadth? ----------------
 T3_HIST, T3_OUT = "data/t3a_daily.csv.gz", "site/t3a.json"
+T3_DIR = "site"
 YEARS, K, GAP, MIN_PAST, EDGE = 6, 25, 5, 250, 15
 
 
@@ -500,6 +501,15 @@ def t3_nearest(X, t):
 
 def t3_run(h):
     F, ew = t3_features(h)
+    # past year of daily breadth, for comparing with a trading journal
+    y = F.assign(index_level=ew)
+    up, dn = y["a20chg"] > 0, y["a20chg"] < 0
+    y["verdict"] = np.where((y["a20"] < 35) & dn | (y["hl"] < 0), "Red",
+                            np.where((y["a20"] >= 50) & up & (y["hl"] > 0), "Green", "Amber"))
+    y.tail(250).round(3).rename(columns={
+        "a20": "pct_above_20ema", "a50": "pct_above_50ema", "a200": "pct_above_200ema",
+        "a20chg": "20ema_breadth_5d_change", "ad": "adv_minus_dec_pct", "ad5": "adv_minus_dec_5d_avg",
+        "hl": "highs_minus_lows_pct", "ret5": "market_5d_return_pct"}).to_csv(f"{T3_DIR}/breadth_1y.csv", index_label="date")
     if len(F) < MIN_PAST + 20:
         json.dump({"error": f"Only {len(F)} usable days so far. History is still downloading."}, open(T3_OUT, "w"))
         return
