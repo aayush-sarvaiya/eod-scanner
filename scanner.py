@@ -34,8 +34,14 @@ def fetch_day(d):
         raise Blocked(f"HTTP {r.status_code}")
     if r.status_code != 200 or len(r.content) < 1000:
         return None  # weekend/holiday/not yet published
+    if not r.text.lstrip().startswith("SYMBOL"):
+        print(d, "skipped: NSE sent a web page instead of the data file", flush=True)
+        return None
     df = pd.read_csv(io.StringIO(r.text), skipinitialspace=True)
     df.columns = df.columns.str.strip()
+    if pd.to_datetime(str(df["DATE1"].iloc[0]).strip(), format="%d-%b-%Y").date() != d:
+        print(d, "skipped: file belongs to another date (holiday)", flush=True)
+        return None
     df = df[df["SERIES"].str.strip().isin(["EQ", "BE"])]
     o = pd.DataFrame({"date": d.isoformat(), "symbol": df["SYMBOL"].str.strip(),
                       "open": df["OPEN_PRICE"], "high": df["HIGH_PRICE"], "low": df["LOW_PRICE"],
@@ -71,6 +77,8 @@ def update():
     if not len(hist):
         sys.exit('No data downloaded.')
     hist = hist.drop_duplicates(["date", "symbol"])
+    k = hist.groupby("date")[["close", "vol"]].sum()
+    hist = hist[~hist["date"].isin(k.index[(k.diff() == 0).all(axis=1)])]
     hist = hist[hist["date"] >= (today - dt.timedelta(days=KEEP_DAYS)).isoformat()]
     hist.to_csv(HIST, index=False, compression="gzip")
     return hist
@@ -437,9 +445,14 @@ def t3_update():
             except Blocked as ex:
                 print("T3A download stopped at", d, ex, "- continues next run")
                 break
+            except Exception as ex:
+                print(d, "skipped:", str(ex)[:100], flush=True)
+                x = None
             if x is not None:
                 new.append(x[["date", "symbol", "close", "prev", "vol"]])
             time.sleep(0.3)
+            if d.day <= 7 and d.weekday() == 0:
+                print("T3A downloading:", d, "|", len(new), "days so far", flush=True)
         d += dt.timedelta(1)
     if new:
         h = pd.concat([h] + new).drop_duplicates(["date", "symbol"])
