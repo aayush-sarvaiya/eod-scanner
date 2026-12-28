@@ -351,7 +351,7 @@ def run(h):
     l1 = lambda x: x.iloc[-1]
     mv = C / C.shift(1) - 1   # biggest remaining 1-day move: reveals unadjusted splits/demergers
     use_min = mv.min().abs() > mv.max()
-    big, bigd = mv.min().where(use_min, mv.max()) * 100, mv.idxmin().where(use_min, mv.idxmax())
+    big, bigd = mv.min().where(use_min, mv.max()) * 100, mv.fillna(0).idxmin().where(use_min, mv.fillna(0).idxmax())
 
     # pivot (breakout level) and base low for the chart: base stocks use the base peak, others the 60-day high
     H60, L60 = Hi.iloc[-60:].to_numpy(float), L.iloc[-60:].to_numpy(float)
@@ -365,7 +365,7 @@ def run(h):
     sl = pd.Series(np.where(np.isinf(sl6), np.nan, sl6), index=C.columns)
     pv, sl = pv.where(~base, Hpk), sl.where(~base | depth.isna(), Hpk * (1 - depth))
     sm = sector_map()
-    need = [x for x in (v50 * C).iloc[-1].sort_values(ascending=False).index if not (sm.get(x) or {}).get("s")]
+need = [x for x in (v50 * C).iloc[-1].sort_values(ascending=False).index if not (sm.get(x) or {}).get("s")]
     yc = yahoo_fill(need)
     for x in need:
         if yc.get(x) and yc[x][0]:
@@ -602,3 +602,5 @@ if __name__ == "__main__":
         t3a(fetch)
     except Exception as ex:   # T3A must never stop the main scanner
         print("T3A failed:", repr(ex))
+
+    
