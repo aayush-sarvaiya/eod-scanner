@@ -365,7 +365,7 @@ def run(h):
     sl = pd.Series(np.where(np.isinf(sl6), np.nan, sl6), index=C.columns)
     pv, sl = pv.where(~base, Hpk), sl.where(~base | depth.isna(), Hpk * (1 - depth))
     sm = sector_map()
-need = [x for x in (v50 * C).iloc[-1].sort_values(ascending=False).index if not (sm.get(x) or {}).get("s")]
+    need = [x for x in (v50 * C).iloc[-1].sort_values(ascending=False).index if not (sm.get(x) or {}).get("s")]
     yc = yahoo_fill(need)
     for x in need:
         if yc.get(x) and yc[x][0]:
@@ -602,5 +602,3 @@ if __name__ == "__main__":
         t3a(fetch)
     except Exception as ex:   # T3A must never stop the main scanner
         print("T3A failed:", repr(ex))
-
-    
