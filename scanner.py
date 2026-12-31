@@ -558,11 +558,80 @@ def t3_run(h):
     print("T3A:", out["date"], "signal", out["signal"], test)
 
 
+def mm_run(h):
+    """Market Monitor: MR20, U4, D4, W20, MR20 streaks and what followed them."""
+    h = h[~h["symbol"].str.contains(r"BEES|ETF|^LIQUID")]
+    W = lambda c: h.pivot(index="date", columns="symbol", values=c).sort_index()
+    raw, prev, vol = W("close"), W("prev"), W("vol")
+    r = raw / prev - 1
+    r = r.where(r.abs() < .22, 0).where(raw.notna())
+    C = (1 + r.fillna(0)).cumprod().where(raw.notna())
+    U = ((raw * vol).rolling(50, min_periods=20).mean() >= 1e7) & raw.notna()   # 1 Cr+ turnover
+    ew = (1 + r.where(U.shift(1, fill_value=False)).mean(axis=1).fillna(0)).cumprod()
+    d = pd.DataFrame({
+        "mr": ((C > C.ewm(span=20, adjust=False, min_periods=20).mean()) & U).sum(axis=1) / U.sum(axis=1) * 100,
+        "u4": ((r >= .04) & U).sum(axis=1), "d4": ((r <= -.04) & U).sum(axis=1),
+        "w20": ((C / C.shift(5) - 1 >= .20) & U).sum(axis=1), "ew": ew}).iloc[60:].dropna()
+    sign = np.sign(d["mr"].diff()).fillna(0)
+    d["st"] = sign * (sign.groupby((sign != sign.shift()).cumsum()).cumcount() + 1)   # +3 = up 3 days
+    flips = ((sign * sign.shift()) < 0).rolling(4).sum()
+    danger = (d.mr < 35) | ((d.mr >= 80) & (d.w20 >= 15) & (d.u4.diff() < 0) & (d.d4.diff() > 0))
+    d["state"] = np.select([danger, flips >= 3, (d.mr > 50) & (d.u4 > d.d4) & (d.w20 <= 14)],
+                           ["Danger", "Chop", "Trending"], "Caution")
+    d["next_mr"] = d.mr.shift(-1) - d.mr
+    d["f3"] = (d.ew.shift(-3) / d.ew - 1) * 100
+
+    def stats(x):
+        a, b = x.dropna(subset=["next_mr"]), x.dropna(subset=["f3"])
+        return {"n": len(b),
+                "up": round((a.next_mr > 0).mean() * 100) if len(a) else None,
+                "up3": round((b.f3 > 0).mean() * 100) if len(b) else None,
+                "avg3": round(float(b.f3.mean()), 2) if len(b) else None}
+
+    streaks = []
+    for side in (1, -1):
+        for k in range(1, 7):
+            mask = d.st == side * k if k < 6 else d.st * side >= 6
+            streaks.append({"st": side * k, **stats(d[mask])})
+    t = d.iloc[-1]
+    row, col = int(np.searchsorted([30, 50, 60, 80], t.mr, "right")), min(int(t.w20) // 5, 5)
+    names = [["Bottom / weak", "Base building", "Bounce attempt", "Weak rally risk", "Trap zone", "Rare / extreme"],
+             ["Recovery / range", "Early recovery", "Ignition zone", "Choppy / range", "Avoid chase", "Risky bounce"],
+             ["Early trend", "Healthy trend", "Good trend", "Late trend", "High stretch", "Danger zone"],
+             ["Strong start", "Strong trend", "Momentum trend", "Late trend", "High stretch", "Exhaustion risk"],
+             ["Overbought, stable", "Overbought trend", "Blowoff possible", "Exhaustion", "Distribution risk", "Blowoff / top"]]
+    last = [{"date": i, "mr": round(float(x.mr), 1), "u4": int(x.u4), "d4": int(x.d4), "w20": int(x.w20),
+             "st": int(x.st), "state": x.state} for i, x in d.tail(15).iloc[::-1].iterrows()]
+    json.dump({"last": last, "streaks": streaks, "zone": names[row][col],
+               "states": [{"s": k, **stats(d[d.state == k])} for k in ["Trending", "Caution", "Chop", "Danger"]],
+               "from": d.index[0]}, open(f"{T3_DIR}/mm.json", "w"))
+    d[["mr", "u4", "d4", "w20", "st", "state"]].tail(250).round(2).to_csv(f"{T3_DIR}/mm_1y.csv", index_label="date")
+    print("MM latest:", last[0])
+    print("MM check against Chartink:\n", d.loc[d.index.isin(["2026-09-15", "2026-09-18"]), ["mr", "u4", "d4", "w20"]].round(1))
+
+
 T3_JS = r"""
+const mmBox=document.createElement('div');mmBox.id='mm';
+(document.querySelector('#vb')||document.querySelector('#health')).after(mmBox);
+fetch('mm.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
+  const t=d.last[0];
+  const col=s=>s==='Trending'?'var(--up)':s==='Danger'?'var(--dn)':'var(--gold)';
+  const tb=(head,rows)=>`<div style="overflow-x:auto"><table><tr>${head.map(h=>`<td><b>${h}</b></td>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  const stk=v=>v>0?`<span class="up">${v} up</span>`:v<0?`<span class="dn">${-v} down</span>`:'flat';
+  const v=x=>x==null?'–':x+'%';
+  const now=d.streaks.find(s=>s.st===Math.sign(t.st)*Math.min(Math.abs(t.st),6));
+  mmBox.className='card';mmBox.style.cssText='padding:16px 18px;margin-bottom:14px';
+  mmBox.innerHTML=`<b style="font-size:16px">Market Monitor: <span style="color:${col(t.state)}">${t.state}</span> · ${d.zone}</b>
+  <div class="note">MR20 ${t.mr}% (${stk(t.st)}), U4 ${t.u4}, D4 ${t.d4}, W20 ${t.w20}, as of ${t.date}.${now?` After a streak like this: MR20 rose next day ${v(now.up)} of the time, market higher after 3 days ${v(now.up3)} (${now.n} cases).`:''}</div>
+  ${tb(['Date','MR20','U4','D4','W20','Streak','State'],d.last.map(x=>[x.date,x.mr,x.u4,x.d4,x.w20,stk(x.st),`<span style="color:${col(x.state)}">${x.state}</span>`]))}
+  <details><summary>Think 3 days ahead: what followed each MR20 streak (since ${d.from})</summary>${tb(['Streak','Cases','MR20 up next day','Market up in 3 days','Avg 3-day'],d.streaks.map(s=>[stk(s.st)+(Math.abs(s.st)===6?' or more':''),s.n,v(s.up),v(s.up3),v(s.avg3)]))}</details>
+  <details><summary>Did the states work in the past?</summary>${tb(['State','Days','Market up in 3 days','Avg 3-day'],d.states.map(s=>[s.s,s.n,v(s.up3),v(s.avg3)]))}</details>`;
+}).catch(()=>{});
+
 fetch('t3a.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
   const box=document.createElement('section');
   box.className='card';box.style.cssText='padding:16px 18px;margin-bottom:14px;overflow-x:auto';
-  (document.querySelector('#vb')||document.querySelector('#health')).after(box);
+  (document.querySelector('#mm')||document.querySelector('#vb')||document.querySelector('#health')).after(box);
   if(d.error){box.textContent='T3A: '+d.error;return}
   const pc=x=>`<span class="${x>0?'up':x<0?'dn':''}">${x==null?'–':(x>0?'+':'')+x+'%'}</span>`;
   const table=(head,rows)=>`<table style="margin-top:8px"><tr>${head.map(h=>`<td><b>${h}</b></td>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
@@ -584,6 +653,10 @@ def t3a(fetch=True):
     os.makedirs(OUT, exist_ok=True)
     h = t3_update() if fetch else pd.read_csv(T3_HIST)
     t3_run(h)
+    try:
+        mm_run(h)
+    except Exception as ex:
+        print("MM failed:", repr(ex))
     with open(f"{OUT}/t3a.js", "w", encoding="utf-8") as f:
         f.write(T3_JS)
     page = f"{OUT}/index.html"
