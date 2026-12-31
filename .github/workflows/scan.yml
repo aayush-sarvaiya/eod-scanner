@@ -1,7 +1,7 @@
 name: scan
 on:
   schedule:
-    - cron: "30 11 * * 1-5"   # 5:00 PM IST, Monday to Friday
+    - cron: "30 17 * * 1-5"   # 5:00 PM IST, Monday to Friday
   workflow_dispatch:
 permissions:
   contents: read
